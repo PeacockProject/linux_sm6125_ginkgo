@@ -30,7 +30,7 @@
 #define NVT_WRITE_MASK(a)		((a) | 0x80)
 #define NVT_READ_MASK(a)		((a) & 0x7f)
 #define NVT_DUMMY_BYTES			1
-#define NVT_XFER_LEN			32		/* SRAM write chunk (FIFO-sized) */
+#define NVT_XFER_LEN			(63 * 1024)	/* SRAM write chunk */
 
 /* SPI-reset registers */
 #define NVT_ENG_RST_ADDR		0x7fff80
