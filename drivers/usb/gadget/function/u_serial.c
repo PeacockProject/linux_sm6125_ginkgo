@@ -82,7 +82,7 @@
  */
 #define QUEUE_SIZE		16
 #define WRITE_BUF_SIZE		8192		/* TX only */
-#define GS_CONSOLE_BUF_SIZE	8192
+#define GS_CONSOLE_BUF_SIZE	(256 * 1024)	/* hold a full boot log for ttyGS console replay */
 
 /* Prevents race conditions while accessing gser->ioport */
 static DEFINE_SPINLOCK(serial_port_lock);
