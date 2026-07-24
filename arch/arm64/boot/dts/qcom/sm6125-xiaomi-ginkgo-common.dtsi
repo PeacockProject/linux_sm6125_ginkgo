@@ -326,6 +326,30 @@
 	};
 };
 
+&spi2 {
+	status = "okay";
+
+	touchscreen@0 {
+		compatible = "novatek,nt36672a-ts";
+		reg = <0>;
+		spi-max-frequency = <8000000>;
+
+		interrupt-parent = <&tlmm>;
+		interrupts = <88 IRQ_TYPE_EDGE_RISING>;
+
+		reset-gpios = <&tlmm 87 GPIO_ACTIVE_LOW>;
+
+		vddio-supply = <&vreg_l9a>;
+		lab-supply = <&lcdb_ldo>;
+		ibb-supply = <&lcdb_ncp>;
+
+		firmware-name = "novatek/nt36672a-ginkgo.fw";
+
+		pinctrl-names = "default";
+		pinctrl-0 = <&ts_int_default>, <&ts_reset_default>;
+	};
+};
+
 &mdss {
 	status = "okay";
 };
@@ -384,6 +408,20 @@
 			drive-strength = <2>;
 			bias-pull-down;
 		};
+	};
+
+	ts_int_default: ts-int-default-state {
+		pins = "gpio88";
+		function = "gpio";
+		bias-disable;
+		input-enable;
+	};
+
+	ts_reset_default: ts-reset-default-state {
+		pins = "gpio87";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
 	};
 };
 
