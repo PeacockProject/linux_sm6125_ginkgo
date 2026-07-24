@@ -12,6 +12,7 @@
  * use this driver.
  */
 
+#include <linux/backlight.h>
 #include <linux/delay.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -63,6 +64,9 @@ struct nt36672a_panel_desc {
 
 	unsigned int num_off_cmds;
 	const struct nt36672a_panel_cmd *off_cmds;
+
+	/* backlight is controlled over DSI via DCS 0x51 (no external PWM/WLED) */
+	bool dcs_backlight;
 };
 
 struct nt36672a_panel {
@@ -641,7 +645,42 @@ static const struct nt36672a_panel_desc ginkgo_tianma_fhd_video_panel_desc = {
 	 */
 	.off_cmds = NULL,
 	.num_off_cmds = 0,
+	.dcs_backlight = true,
 };
+
+/*
+ * DCS backlight: brightness is an 8-bit value written with DCS 0x51. The panel
+ * init commands are all sent in LP mode (the desc sets MIPI_DSI_MODE_LPM), and
+ * for this video-mode panel the msm host injects runtime DCS during blanking in
+ * LP too, so send brightness the same way (do NOT force HS).
+ */
+static int nt36672a_bl_update_status(struct backlight_device *bl)
+{
+	struct mipi_dsi_device *dsi = bl_get_data(bl);
+	u16 brightness = backlight_get_brightness(bl);
+	int ret;
+
+	ret = mipi_dsi_dcs_set_display_brightness(dsi, brightness);
+
+	return ret < 0 ? ret : 0;
+}
+
+static const struct backlight_ops nt36672a_bl_ops = {
+	.update_status = nt36672a_bl_update_status,
+};
+
+static struct backlight_device *nt36672a_create_backlight(struct mipi_dsi_device *dsi)
+{
+	struct device *dev = &dsi->dev;
+	const struct backlight_properties props = {
+		.type = BACKLIGHT_RAW,
+		.brightness = 255,
+		.max_brightness = 255,
+	};
+
+	return devm_backlight_device_register(dev, dev_name(dev), dev, dsi,
+					      &nt36672a_bl_ops, &props);
+}
 
 static int nt36672a_panel_add(struct nt36672a_panel *pinfo)
 {
@@ -663,9 +702,16 @@ static int nt36672a_panel_add(struct nt36672a_panel *pinfo)
 		return dev_err_probe(dev, PTR_ERR(pinfo->reset_gpio),
 				     "failed to get reset gpio from DT\n");
 
-	ret = drm_panel_of_backlight(&pinfo->base);
-	if (ret)
-		return dev_err_probe(dev, ret, "Failed to get backlight\n");
+	if (pinfo->desc->dcs_backlight) {
+		pinfo->base.backlight = nt36672a_create_backlight(pinfo->link);
+		if (IS_ERR(pinfo->base.backlight))
+			return dev_err_probe(dev, PTR_ERR(pinfo->base.backlight),
+					     "Failed to create backlight\n");
+	} else {
+		ret = drm_panel_of_backlight(&pinfo->base);
+		if (ret)
+			return dev_err_probe(dev, ret, "Failed to get backlight\n");
+	}
 
 	drm_panel_add(&pinfo->base);
 
