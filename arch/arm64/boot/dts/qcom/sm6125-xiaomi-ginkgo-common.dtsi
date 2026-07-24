@@ -443,3 +443,35 @@
 	firmware-name = "qcom/ginkgo/adsp.mdt";
 	status = "okay";
 };
+
+/*
+ * The modem (MPSS Q6) hosts the "IPCRTR" QRTR channel that the WCN3990's WLFW
+ * QMI service rides on, so ath10k_snoc's wifi bring-up depends on it. PAS boots
+ * the device's own TZ-signed modem image. (auto_boot is false for the modem, so
+ * the init harness starts it explicitly.)
+ */
+&remoteproc_mpss {
+	/* Loaded from the device's own NON-HLOS partition, which the init harness
+	 * mounts and exposes via firmware_class.path (the blob is too big to embed
+	 * in the initramfs without colliding with reserved memory). Bare name so it
+	 * resolves under that path.
+	 *
+	 * Left disabled: the modem PAS bring-up is complete and validated to boot,
+	 * authenticate, expose its IPCRTR GLINK edge and run live QMI with rmtfs
+	 * serving its EFS — but it is NOT needed for WiFi (WCN3990 WLFW is hosted by
+	 * the WCN's own subsystem, cf. qcs404), and on the modified test device
+	 * (altered RF trim + rewritten IMEI/NV) the modem's RF search task starves
+	 * and it watchdogs every ~17 s. Flip to "okay" to bring the modem up on
+	 * unmodified hardware.
+	 */
+	firmware-name = "modem.mdt";
+	status = "disabled";
+};
+
+&wifi {
+	vdd-0.8-cx-mx-supply = <&vreg_l8a>;
+	vdd-1.8-xo-supply = <&vreg_l16a>;
+	vdd-1.3-rfa-supply = <&vreg_l17a>;
+	vdd-3.3-ch0-supply = <&vreg_l23a>;
+	status = "okay";
+};
