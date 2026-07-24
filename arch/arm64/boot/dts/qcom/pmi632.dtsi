@@ -204,5 +204,24 @@
 			reg = <0x5700>;
 			status = "disabled";
 		};
+
+		pmi632_lcdb: lcdb@ec00 {
+			compatible = "qcom,pmi632-lcdb";
+			reg = <0xec00>;
+
+			regulators {
+				lcdb_ldo: ldo {
+					regulator-name = "lcdb_ldo";
+					regulator-min-microvolt = <4000000>;
+					regulator-max-microvolt = <6000000>;
+				};
+
+				lcdb_ncp: ncp {
+					regulator-name = "lcdb_ncp";
+					regulator-min-microvolt = <4000000>;
+					regulator-max-microvolt = <6000000>;
+				};
+			};
+		};
 	};
 };
