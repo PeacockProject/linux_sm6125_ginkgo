@@ -602,14 +602,15 @@ static const struct nt36672a_panel_cmd ginkgo_tianma_fhd_video_on_cmds_2[] = {
 
 static const struct drm_display_mode ginkgo_tianma_fhd_video_default_mode = {
 	/*
-	 * Downstream porches are vfp=10/vbp=8 (only ~21 vblank lines), which
-	 * leaves the DPU's programmable prefetch almost no runway and causes a
-	 * per-frame FIFO underflow ("low vbp+vfp"). Mainline sm6125 has no
-	 * interconnect bandwidth votes yet, so we compensate by widening the
-	 * vertical blanking to give the fetch headroom. Pixel clock is recomputed
-	 * for htotal(1292) * vtotal(2463) * 60 Hz.
+	 * The SM6125 DPU INTF needs 24 prefetch lines (prog_fetch_lines_worst_case).
+	 * Downstream's native vblank is only vfp=10 + vsw=3 + vbp=8 = 21 lines, 3
+	 * short of that, which starves the programmable prefetch and causes a
+	 * per-frame FIFO underflow ("low vbp+vfp"). Keep the native back porch and
+	 * sync width and bump only the front porch to 14 so the total vblank is 25
+	 * (24 + 1 margin) — the minimum the prefetch needs, far tighter than a wide
+	 * workaround. Pixel clock = htotal(1292) * vtotal(2365) * 60 Hz.
 	 */
-	.clock		= 190932,
+	.clock		= 183335,
 
 	.hdisplay	= 1080,
 	.hsync_start	= 1080 + 90,
@@ -617,9 +618,9 @@ static const struct drm_display_mode ginkgo_tianma_fhd_video_default_mode = {
 	.htotal		= 1080 + 90 + 2 + 120,
 
 	.vdisplay	= 2340,
-	.vsync_start	= 2340 + 60,
-	.vsync_end	= 2340 + 60 + 3,
-	.vtotal		= 2340 + 60 + 3 + 60,
+	.vsync_start	= 2340 + 14,
+	.vsync_end	= 2340 + 14 + 3,
+	.vtotal		= 2340 + 14 + 3 + 8,
 
 	.type = DRM_MODE_TYPE_DRIVER | DRM_MODE_TYPE_PREFERRED,
 };
