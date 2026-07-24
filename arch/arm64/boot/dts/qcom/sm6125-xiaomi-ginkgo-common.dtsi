@@ -432,3 +432,14 @@
 &usb3 {
 	status = "okay";
 };
+
+/*
+ * Bring up the ADSP (LPASS Q6). Its GLINK edge exposes the LPASS APR audio and
+ * fastrpc channels plus an IPCRTR channel that qrtr-smd binds, giving the
+ * in-kernel QRTR network a transport. Firmware is the device's own TZ-signed
+ * adsp.mdt (PAS authenticates it).
+ */
+&remoteproc_adsp {
+	firmware-name = "qcom/ginkgo/adsp.mdt";
+	status = "okay";
+};
