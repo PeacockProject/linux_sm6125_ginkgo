@@ -12,6 +12,7 @@
 #include <dt-bindings/pinctrl/qcom,pmic-gpio.h>
 #include "sm6125.dtsi"
 #include "pm6125.dtsi"
+#include "pmi632.dtsi"
 
 /delete-node/ &adsp_pil_mem;
 /delete-node/ &cont_splash_mem;
@@ -25,6 +26,21 @@
 	chassis-type = "handset";
 
 	qcom,msm-id = <QCOM_ID_SM6125 0x10000>;
+	qcom,board-id = <0x22 0x0>;
+
+	/*
+	 * Hardcode the RAM banks (values read from the ABL-patched live FDT of a
+	 * 4 GB unit). The SoC dtsi ships a zero-size placeholder that relies on
+	 * the bootloader patching it; the stock ABL does not patch the dtb we
+	 * pass via `fastboot boot`, so without this the kernel finds no memory
+	 * and dies before any console comes up.
+	 */
+	memory@40000000 {
+		device_type = "memory";
+		reg = <0x0 0x40000000 0x0 0x3dd00000>,
+		      <0x0 0x80000000 0x0 0x40000000>,
+		      <0x0 0xc0000000 0x0 0x80000000>;
+	};
 
 	aliases {
 		serial0 = &uart4;
@@ -34,6 +50,8 @@
 		#address-cells = <2>;
 		#size-cells = <2>;
 		ranges;
+
+		stdout-path = "serial0:115200n8";
 
 		framebuffer {
 			compatible = "simple-framebuffer";
@@ -300,8 +318,65 @@
 	status = "okay";
 };
 
+&mdss {
+	status = "okay";
+};
+
+&mdss_dsi0 {
+	vdda-supply = <&vreg_l18a>;
+	status = "okay";
+
+	panel@0 {
+		compatible = "xiaomi,ginkgo-nt36672a", "novatek,nt36672a";
+		reg = <0>;
+
+		vddio-supply = <&vreg_l9a>;
+		vddpos-supply = <&lcdb_ldo>;
+		vddneg-supply = <&lcdb_ncp>;
+
+		reset-gpios = <&tlmm 90 GPIO_ACTIVE_LOW>;
+
+		pinctrl-0 = <&mdss_default>;
+		pinctrl-1 = <&mdss_sleep>;
+		pinctrl-names = "default", "sleep";
+
+		port {
+			panel_in: endpoint {
+				remote-endpoint = <&mdss_dsi0_out>;
+			};
+		};
+	};
+};
+
+&mdss_dsi0_out {
+	data-lanes = <0 1 2 3>;
+	remote-endpoint = <&panel_in>;
+};
+
+&mdss_dsi0_phy {
+	status = "okay";
+};
+
 &tlmm {
 	gpio-reserved-ranges = <0 4>, <30 4>;
+
+	mdss_default: mdss-default-state {
+		reset-pins {
+			pins = "gpio90";
+			function = "gpio";
+			drive-strength = <8>;
+			bias-disable;
+		};
+	};
+
+	mdss_sleep: mdss-sleep-state {
+		reset-pins {
+			pins = "gpio90";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-pull-down;
+		};
+	};
 };
 
 &uart4 {
