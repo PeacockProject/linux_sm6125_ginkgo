@@ -19,3 +19,12 @@
 &wifi {
 	status = "disabled";
 };
+
+/*
+ * Audio bring-up (2026-07-26): the spare test unit's modem is broken (tampered
+ * baseband, watchdogs a few seconds after PAS start) and audio does not need
+ * it — only the ADSP. Keep it off so the log is just the audio stack.
+ */
+&remoteproc_mpss {
+	status = "disabled";
+};
