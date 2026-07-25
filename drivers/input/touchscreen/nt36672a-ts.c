@@ -553,9 +553,15 @@ static int nvt_ts_probe(struct spi_device *spi)
 		return dev_err_probe(dev, ret, "failed to get regulators\n");
 
 	/*
-	 * NT36672A is a TDDI part whose reset line couples to the display side;
-	 * the downstream driver never pulses it and resets over SPI instead.
-	 * Request it deasserted (released) and do the same here.
+	 * NT36672A is a TDDI part whose reset line couples to the display side.
+	 * Request it deasserted (released) and reset over SPI instead.
+	 *
+	 * NB: an earlier version of this comment claimed downstream never pulses
+	 * the reset line. That is wrong -- nvt_gpio_config() requests it
+	 * GPIOF_OUT_INIT_LOW and later drives it high. Pulsing it here the same
+	 * way was tried (hold asserted across regulator enable, release, 20ms
+	 * settle) and did NOT fix the post-download reset-state poll, so the
+	 * simpler SPI-only reset is kept. Do not re-try the pulse expecting a fix.
 	 */
 	ts->reset_gpio = devm_gpiod_get_optional(dev, "reset", GPIOD_OUT_LOW);
 	if (IS_ERR(ts->reset_gpio))
