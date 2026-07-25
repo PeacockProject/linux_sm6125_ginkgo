@@ -1301,6 +1301,7 @@ static const struct qcom_pas_data sm6125_mpss_resource = {
 	.auto_boot = false,
 	.proxy_pd_names = (char*[]){
 		"cx",
+		"mx",
 		NULL
 	},
 	.load_state = "modem",

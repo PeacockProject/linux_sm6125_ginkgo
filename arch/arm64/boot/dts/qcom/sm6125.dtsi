@@ -1982,7 +1982,14 @@
 			clocks = <&rpmcc RPM_SMD_XO_CLK_SRC>;
 			clock-names = "xo";
 
-			power-domains = <&rpmpd SM6125_VDDCX>;
+			/*
+			 * Both rails, named, so the PAS driver can hold each as a
+			 * proxy vote while the modem boots. MX matters once the
+			 * modem starts its RF/L1 work; CX alone was not enough.
+			 */
+			power-domains = <&rpmpd SM6125_VDDCX>,
+					<&rpmpd SM6125_VDDMX>;
+			power-domain-names = "cx", "mx";
 
 			memory-region = <&modem_mem>;
 
