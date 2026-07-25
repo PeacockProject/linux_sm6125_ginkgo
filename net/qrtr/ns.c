@@ -515,6 +515,14 @@ static int ctrl_cmd_new_server(struct sockaddr_qrtr *from,
 	if (!srv)
 		return -EINVAL;
 
+	/* ginkgo diag: trace every service registration + its origin node so we
+	 * can see the exact sequence/timing of what the modem stands up before it
+	 * watchdogs, and whether an AP-hosted service (e.g. IPA_HOST svc 49) ever
+	 * registers. */
+	pr_info("qrtr-ns: NEW_SERVER svc=%u inst=%u node=%u port=%u%s\n",
+		service, instance, node_id, port,
+		node_id == qrtr_ns.local_node ? " (AP-local)" : "");
+
 	if (srv->node == qrtr_ns.local_node) {
 		ret = service_announce_new(&qrtr_ns.bcast_sq, srv);
 		if (ret < 0) {
@@ -590,6 +598,10 @@ static int ctrl_cmd_new_lookup(struct sockaddr_qrtr *from,
 	lookup->instance = instance;
 	list_add_tail(&lookup->li, &qrtr_ns.lookups);
 	qrtr_ns.lookup_count++;
+
+	/* ginkgo diag: which services AP-side clients wait on (e.g. ath10k WLFW 69). */
+	pr_info("qrtr-ns: NEW_LOOKUP svc=%u inst=%u from-node=%u\n",
+		service, instance, from->sq_node);
 
 	memset(&filter, 0, sizeof(filter));
 	filter.service = service;

@@ -774,6 +774,14 @@ static int qcom_pas_probe(struct platform_device *pdev)
 	rproc->auto_boot = desc->auto_boot;
 	rproc_coredump_set_elf_info(rproc, ELFCLASS32, EM_NONE);
 
+	/* ginkgo diag: default dump_conf is DISABLED, so no coredump is ever
+	 * collected on crash. For minidump-capable subsystems force INLINE so a
+	 * crash yields a devcoredump (real minidump if the SS ToC is populated,
+	 * otherwise a full-firmware fallback) without pre-copying segments.
+	 */
+	if (desc->minidump_id)
+		rproc->dump_conf = RPROC_COREDUMP_INLINE;
+
 	pas = rproc->priv;
 	pas->dev = &pdev->dev;
 	pas->rproc = rproc;
@@ -1279,6 +1287,28 @@ static const struct qcom_pas_data sc8180x_mpss_resource = {
 	.ssctl_id = 0x12,
 };
 
+/*
+ * ginkgo diag: same as sc8180x_mpss but with minidump_id=3 so a modem crash
+ * produces the small structured Qualcomm MINIDUMP (SFR + F3 log + crashing-task
+ * regs/stack) as a devcoredump, instead of the 126 MB full dump. Lets us read
+ * what the modem was actually doing at the ~18 s hard-hang.
+ */
+static const struct qcom_pas_data sm6125_mpss_resource = {
+	.crash_reason_smem = 421,
+	.firmware_name = "modem.mdt",
+	.pas_id = 4,
+	.minidump_id = 3,
+	.auto_boot = false,
+	.proxy_pd_names = (char*[]){
+		"cx",
+		NULL
+	},
+	.load_state = "modem",
+	.ssr_name = "mpss",
+	.sysmon_name = "modem",
+	.ssctl_id = 0x12,
+};
+
 static const struct qcom_pas_data msm8996_slpi_resource_init = {
 	.crash_reason_smem = 424,
 	.firmware_name = "slpi.mdt",
@@ -1620,7 +1650,7 @@ static const struct of_device_id qcom_pas_of_match[] = {
 	{ .compatible = "qcom,sm6115-cdsp-pas", .data = &cdsp_resource_init },
 	{ .compatible = "qcom,sm6115-mpss-pas", .data = &sc8180x_mpss_resource },
 	{ .compatible = "qcom,sm6125-adsp-pas", .data = &adsp_resource_init },
-	{ .compatible = "qcom,sm6125-mpss-pas", .data = &sc8180x_mpss_resource },
+	{ .compatible = "qcom,sm6125-mpss-pas", .data = &sm6125_mpss_resource },
 	{ .compatible = "qcom,sm6350-adsp-pas", .data = &sm6350_adsp_resource },
 	{ .compatible = "qcom,sm6350-cdsp-pas", .data = &sm6350_cdsp_resource },
 	{ .compatible = "qcom,sm6350-mpss-pas", .data = &mpss_resource_init },

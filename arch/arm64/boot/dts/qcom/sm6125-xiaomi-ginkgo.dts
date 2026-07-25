@@ -10,3 +10,12 @@
 	model = "Xiaomi Redmi Note 8";
 	compatible = "xiaomi,ginkgo", "qcom,sm6125";
 };
+
+/*
+ * Cellular test (2026-07-25): ath10k is what kills the modem at ~28 s
+ * (Entry 24 bisect), so keep the WCN wifi disabled while testing whether the
+ * modem is a FUNCTIONAL cellular modem. Re-enable to work on wifi.
+ */
+&wifi {
+	status = "disabled";
+};

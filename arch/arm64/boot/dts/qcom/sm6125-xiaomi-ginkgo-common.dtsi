@@ -114,6 +114,45 @@
 			wakeup-source;
 		};
 	};
+
+	/*
+	 * The WCN3990's PMU. The pwrseq framework sequences the chip's rails
+	 * (vddio -> rf/ch -> clock) when ath10k powers the WLAN radio at
+	 * mission-mode. Rails per downstream bt_wcn3990: io=l9, xo=l16, rf=l17,
+	 * ch0=l23 (single RF chain, so ch1 shares ch0). ath10k consumes the pmu
+	 * output LDOs (vreg_pmu_*); only the 0.8 cx-mx rail goes to &wifi directly.
+	 */
+	wcn3990-pmu {
+		compatible = "qcom,wcn3990-pmu";
+
+		vddio-supply = <&vreg_l9a>;
+		vddxo-supply = <&vreg_l16a>;
+		vddrf-supply = <&vreg_l17a>;
+		vddch0-supply = <&vreg_l23a>;
+		vddch1-supply = <&vreg_l23a>;
+
+		regulators {
+			vreg_pmu_io: ldo0 {
+				regulator-name = "vreg_pmu_io";
+			};
+
+			vreg_pmu_xo: ldo1 {
+				regulator-name = "vreg_pmu_xo";
+			};
+
+			vreg_pmu_rf: ldo2 {
+				regulator-name = "vreg_pmu_rf";
+			};
+
+			vreg_pmu_ch0: ldo3 {
+				regulator-name = "vreg_pmu_ch0";
+			};
+
+			vreg_pmu_ch1: ldo4 {
+				regulator-name = "vreg_pmu_ch1";
+			};
+		};
+	};
 };
 
 &pm6125_gpios {
@@ -193,11 +232,13 @@
 		};
 
 		vreg_l8a: l8 {
-			regulator-min-microvolt = <400000>;
-			regulator-max-microvolt = <728000>;
+			/* WCN vdd-0.8-cx-mx (ath10k-managed): downstream pins 0.64 V. */
+			regulator-min-microvolt = <640000>;
+			regulator-max-microvolt = <640000>;
 		};
 
 		vreg_l9a: l9 {
+			/* WCN3990 vddio (wcn3990-pmu input, pwrseq-sequenced) */
 			regulator-min-microvolt = <1800000>;
 			regulator-max-microvolt = <1896000>;
 		};
@@ -235,12 +276,14 @@
 		};
 
 		vreg_l16a: l16 {
+			/* WCN vdd-1.8-xo (wcn3990-pmu input) */
 			regulator-min-microvolt = <1800000>;
 			regulator-max-microvolt = <1904000>;
 		};
 
 		vreg_l17a: l17 {
-			regulator-min-microvolt = <1248000>;
+			/* WCN vdd-1.3-rfa (wcn3990-pmu input) */
+			regulator-min-microvolt = <1304000>;
 			regulator-max-microvolt = <1304000>;
 		};
 
@@ -272,8 +315,9 @@
 		};
 
 		vreg_l23a: l23 {
+			/* WCN vdd-3.3-ch0/ch1 (wcn3990-pmu input) */
 			regulator-min-microvolt = <3000000>;
-			regulator-max-microvolt = <3400000>;
+			regulator-max-microvolt = <3312000>;
 		};
 
 		vreg_l24a: l24 {
@@ -465,13 +509,20 @@
 	 * unmodified hardware.
 	 */
 	firmware-name = "modem.mdt";
-	status = "disabled";
+	status = "okay";
 };
 
 &wifi {
+	/*
+	 * 0.8 cx-mx goes directly to ath10k; xo/rf/ch0/ch1 come from the
+	 * wcn3990-pmu pwrseq output LDOs, so the RF rails are power-sequenced at
+	 * the moment ath10k brings the radio up (mission-mode) rather than being
+	 * force-held from boot.
+	 */
 	vdd-0.8-cx-mx-supply = <&vreg_l8a>;
-	vdd-1.8-xo-supply = <&vreg_l16a>;
-	vdd-1.3-rfa-supply = <&vreg_l17a>;
-	vdd-3.3-ch0-supply = <&vreg_l23a>;
+	vdd-1.8-xo-supply = <&vreg_pmu_xo>;
+	vdd-1.3-rfa-supply = <&vreg_pmu_rf>;
+	vdd-3.3-ch0-supply = <&vreg_pmu_ch0>;
+	vdd-3.3-ch1-supply = <&vreg_pmu_ch1>;
 	status = "okay";
 };

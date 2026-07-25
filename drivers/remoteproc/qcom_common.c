@@ -181,6 +181,14 @@ void qcom_minidump(struct rproc *rproc, unsigned int minidump_id,
 	/* Get subsystem table of contents using the minidump id */
 	subsystem = &toc->subsystems[minidump_id];
 
+	dev_info(&rproc->dev,
+		 "MINIDUMP-DIAG id=%u num_ss=%u baseptr=%#llx status=%u enabled=%#x encr=%#x\n",
+		 minidump_id, num_ss,
+		 (unsigned long long)subsystem->regions_baseptr,
+		 le32_to_cpu(subsystem->status),
+		 le32_to_cpu(subsystem->enabled),
+		 le32_to_cpu(subsystem->encryption_status));
+
 	/**
 	 * Collect minidump if SS ToC is valid and segment table
 	 * is initialized in memory and encryption status is set.
@@ -188,6 +196,7 @@ void qcom_minidump(struct rproc *rproc, unsigned int minidump_id,
 	if (subsystem->regions_baseptr == 0 ||
 	    le32_to_cpu(subsystem->status) != 1 ||
 	    le32_to_cpu(subsystem->enabled) != MINIDUMP_SS_ENABLED) {
+		dev_info(&rproc->dev, "MINIDUMP-DIAG: SS ToC invalid -> full coredump fallback\n");
 		return rproc_coredump(rproc);
 	}
 
@@ -195,6 +204,8 @@ void qcom_minidump(struct rproc *rproc, unsigned int minidump_id,
 		dev_err(&rproc->dev, "Minidump not ready, skipping\n");
 		return;
 	}
+
+	dev_info(&rproc->dev, "MINIDUMP-DIAG: SS ToC VALID -> collecting real minidump\n");
 
 	/**
 	 * Clear out the dump segments populated by parse_fw before
