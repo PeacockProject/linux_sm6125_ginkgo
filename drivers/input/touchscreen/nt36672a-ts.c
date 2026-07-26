@@ -38,17 +38,6 @@
 #define NVT_SWRST_N8_ADDR		0x03f0fe
 #define NVT_SPI_RD_FAST_ADDR		0x03f310
 
-/* NT36672A memory map */
-#define NVT_EVENT_BUF_ADDR		0x21c00
-#define NVT_BOOT_RDY_ADDR		0x3f10d
-#define NVT_ILM_LENGTH_ADDR		0x3f118
-#define NVT_DLM_LENGTH_ADDR		0x3f130
-#define NVT_ILM_DES_ADDR		0x3f128
-#define NVT_DLM_DES_ADDR		0x3f12c
-#define NVT_G_ILM_CHECKSUM_ADDR		0x3f100
-#define NVT_G_DLM_CHECKSUM_ADDR		0x3f104
-#define NVT_BLD_CRC_EN_ADDR		0x3f30e
-
 /* EVENT_BUF offsets */
 #define NVT_EVENT_MAP_HOST_CMD		0x50
 #define NVT_EVENT_MAP_RESET_COMPLETE	0x60
@@ -74,11 +63,133 @@
 
 #define NVT_ILM_DLM_NUM			2
 
+/*
+ * Novatek ships several TDDI controllers behind the same SPI protocol but with
+ * the bootloader registers at different addresses, so the map has to be picked
+ * at runtime from the trim ROM. This matters on real hardware: a Redmi Note 8
+ * with a replaced display assembly can carry an NT36772 where the factory panel
+ * had an NT36672A, and driving an NT36772 through the NT36672A map writes
+ * BOOT_RDY to an address that does nothing (the firmware never starts, and the
+ * reset-complete poll then reads 0xff forever).
+ */
+struct nvt_mem_map {
+	const char *name;
+	u32 event_buf;
+	u32 boot_rdy;
+	u32 por_cd;		/* power-on reset control, hw_crc == 0 only */
+	u32 ilm_length;
+	u32 dlm_length;
+	u32 ilm_des;
+	u32 dlm_des;
+	u32 g_ilm_checksum;	/* golden CRCs we program, hw_crc != 0 */
+	u32 g_dlm_checksum;
+	u32 r_ilm_checksum;	/* CRCs the firmware reports back */
+	u32 bld_crc_en;
+	/*
+	 * 0: no bootloader CRC hardware. Checksums are computed by the host over
+	 *    the bin and compared against what the firmware reports after boot.
+	 * 1: bootloader CRC hardware, 16-bit partition length register.
+	 * 2: as 1, but the length register takes a third byte.
+	 */
+	u8 hw_crc;
+};
+
+static const struct nvt_mem_map nt36675_mem_map = {
+	.name		= "NT36675",
+	.event_buf	= 0x22d00,
+	.boot_rdy	= 0x3f10d,
+	.ilm_length	= 0x3f118,
+	.dlm_length	= 0x3f130,
+	.ilm_des	= 0x3f128,
+	.dlm_des	= 0x3f12c,
+	.g_ilm_checksum	= 0x3f100,
+	.g_dlm_checksum	= 0x3f104,
+	.r_ilm_checksum	= 0x3f120,
+	.bld_crc_en	= 0x3f30e,
+	.hw_crc		= 2,
+};
+
+static const struct nvt_mem_map nt36672a_mem_map = {
+	.name		= "NT36672A",
+	.event_buf	= 0x21c00,
+	.boot_rdy	= 0x3f10d,
+	.ilm_length	= 0x3f118,
+	.dlm_length	= 0x3f130,
+	.ilm_des	= 0x3f128,
+	.dlm_des	= 0x3f12c,
+	.g_ilm_checksum	= 0x3f100,
+	.g_dlm_checksum	= 0x3f104,
+	.r_ilm_checksum	= 0x3f120,
+	.bld_crc_en	= 0x3f30e,
+	.hw_crc		= 1,
+};
+
+static const struct nvt_mem_map nt36772_mem_map = {
+	.name		= "NT36772",
+	.event_buf	= 0x11e00,
+	.boot_rdy	= 0x1f141,
+	.por_cd		= 0x1f61c,
+	.r_ilm_checksum	= 0x1bf00,
+	.hw_crc		= 0,
+};
+
+static const struct nvt_mem_map nt36525_mem_map = {
+	.name		= "NT36525",
+	.event_buf	= 0x11a00,
+	.boot_rdy	= 0x1f141,
+	.por_cd		= 0x1f61c,
+	.r_ilm_checksum	= 0x1bf00,
+	.hw_crc		= 0,
+};
+
+/*
+ * Recognised but not supported: this part boots from its own flash rather than
+ * a host download, so it has no BOOT_RDY register. Matching it lets probe say
+ * which chip it found instead of just "unknown".
+ */
+static const struct nvt_mem_map nt36676f_mem_map = {
+	.name		= "NT36676F",
+	.event_buf	= 0x11a00,
+};
+
+/*
+ * Trim ROM signatures, most specific first: the NT36672A entries are
+ * distinguished from the NT36772 wildcards only by id[0], so they must be
+ * tested before them. mask[i] == 0 means "don't care".
+ */
+static const struct nvt_trim_id {
+	u8 id[6];
+	u8 mask[6];
+	const struct nvt_mem_map *mmap;
+} nvt_trim_id_table[] = {
+	{ {0xff, 0xff, 0xff, 0x75, 0x66, 0x03}, {0, 0, 0, 1, 1, 1}, &nt36675_mem_map },
+	{ {0x0b, 0xff, 0xff, 0x72, 0x66, 0x03}, {1, 0, 0, 1, 1, 1}, &nt36672a_mem_map },
+	{ {0x0b, 0xff, 0xff, 0x82, 0x66, 0x03}, {1, 0, 0, 1, 1, 1}, &nt36672a_mem_map },
+	{ {0x0b, 0xff, 0xff, 0x25, 0x65, 0x03}, {1, 0, 0, 1, 1, 1}, &nt36672a_mem_map },
+	{ {0x0a, 0xff, 0xff, 0x72, 0x65, 0x03}, {1, 0, 0, 1, 1, 1}, &nt36672a_mem_map },
+	{ {0x0a, 0xff, 0xff, 0x72, 0x66, 0x03}, {1, 0, 0, 1, 1, 1}, &nt36672a_mem_map },
+	{ {0x0a, 0xff, 0xff, 0x82, 0x66, 0x03}, {1, 0, 0, 1, 1, 1}, &nt36672a_mem_map },
+	{ {0x0a, 0xff, 0xff, 0x70, 0x66, 0x03}, {1, 0, 0, 1, 1, 1}, &nt36672a_mem_map },
+	{ {0x0b, 0xff, 0xff, 0x70, 0x66, 0x03}, {1, 0, 0, 1, 1, 1}, &nt36672a_mem_map },
+	{ {0x0a, 0xff, 0xff, 0x72, 0x67, 0x03}, {1, 0, 0, 1, 1, 1}, &nt36672a_mem_map },
+	{ {0x55, 0x00, 0xff, 0x00, 0x00, 0x00}, {1, 1, 0, 1, 1, 1}, &nt36772_mem_map },
+	{ {0x55, 0x72, 0xff, 0x00, 0x00, 0x00}, {1, 1, 0, 1, 1, 1}, &nt36772_mem_map },
+	{ {0xaa, 0x00, 0xff, 0x00, 0x00, 0x00}, {1, 1, 0, 1, 1, 1}, &nt36772_mem_map },
+	{ {0xaa, 0x72, 0xff, 0x00, 0x00, 0x00}, {1, 1, 0, 1, 1, 1}, &nt36772_mem_map },
+	{ {0xff, 0xff, 0xff, 0x72, 0x67, 0x03}, {0, 0, 0, 1, 1, 1}, &nt36772_mem_map },
+	{ {0xff, 0xff, 0xff, 0x70, 0x66, 0x03}, {0, 0, 0, 1, 1, 1}, &nt36772_mem_map },
+	{ {0xff, 0xff, 0xff, 0x70, 0x67, 0x03}, {0, 0, 0, 1, 1, 1}, &nt36772_mem_map },
+	{ {0xff, 0xff, 0xff, 0x72, 0x66, 0x03}, {0, 0, 0, 1, 1, 1}, &nt36772_mem_map },
+	{ {0xff, 0xff, 0xff, 0x25, 0x65, 0x03}, {0, 0, 0, 1, 1, 1}, &nt36525_mem_map },
+	{ {0xff, 0xff, 0xff, 0x76, 0x66, 0x03}, {0, 0, 0, 1, 1, 1}, &nt36676f_mem_map },
+};
+
 struct nvt_ts {
 	struct spi_device *spi;
 	struct input_dev *input;
 	struct gpio_desc *reset_gpio;
 	struct regulator_bulk_data supplies[3];
+	const struct nvt_mem_map *mmap;
 	const char *fw_name;
 	u32 abs_x_max;
 	u32 abs_y_max;
@@ -163,7 +274,15 @@ static int nvt_reg_read(struct nvt_ts *ts, u32 addr, u8 *data, size_t count)
 	if (ret)
 		return ret;
 
+	/*
+	 * The transfer is full duplex, so whatever is left in the tx buffer is
+	 * clocked out on MOSI while the chip replies. After a firmware download
+	 * that leftover is a chunk of the image; drive zeros instead, as the
+	 * vendor driver does.
+	 */
 	ts->xbuf[0] = NVT_READ_MASK(addr & 0x7f);
+	memset(ts->xbuf + 1, 0, count + 1);
+
 	ret = nvt_spi_read_raw(ts, count + 1);
 	if (ret)
 		return ret;
@@ -195,8 +314,29 @@ static void nvt_bootloader_reset(struct nvt_ts *ts)
 
 /* --- chip detection -------------------------------------------------------- */
 
+static const struct nvt_mem_map *nvt_match_trim_id(const u8 *id)
+{
+	const struct nvt_trim_id *e;
+	int i;
+
+	/* first match wins; the table is ordered specific-before-wildcard */
+	for (e = nvt_trim_id_table;
+	     e < nvt_trim_id_table + ARRAY_SIZE(nvt_trim_id_table); e++) {
+		for (i = 0; i < 6; i++)
+			if (e->mask[i] && id[i] != e->id[i])
+				break;
+
+		if (i == 6)
+			return e->mmap;
+	}
+
+	return NULL;
+}
+
+/* read the trim ROM and pick the register map it names */
 static int nvt_check_chip_id(struct nvt_ts *ts)
 {
+	const struct nvt_mem_map *mmap;
 	u8 id[6];
 	int ret, retry;
 
@@ -207,17 +347,29 @@ static int nvt_check_chip_id(struct nvt_ts *ts)
 		if (ret)
 			continue;
 
-		dev_dbg(&ts->spi->dev,
-			"chip id: %02x %02x %02x %02x %02x %02x\n",
-			id[0], id[1], id[2], id[3], id[4], id[5]);
+		dev_info(&ts->spi->dev,
+			 "chip id: %02x %02x %02x %02x %02x %02x\n",
+			 id[0], id[1], id[2], id[3], id[4], id[5]);
 
-		/* NT36672A family signature: id[5]=0x03, id[4]=0x65/0x66 */
-		if (id[5] == 0x03 && (id[4] == 0x66 || id[4] == 0x65))
+		mmap = nvt_match_trim_id(id);
+		if (mmap) {
+			if (!mmap->boot_rdy) {
+				dev_err(&ts->spi->dev,
+					"%s does not support host download\n",
+					mmap->name);
+				return -ENODEV;
+			}
+
+			dev_info(&ts->spi->dev, "%s (hw_crc %u)\n",
+				 mmap->name, mmap->hw_crc);
+			ts->mmap = mmap;
 			return 0;
+		}
 
 		msleep(10);
 	}
 
+	dev_err(&ts->spi->dev, "no known Novatek chip id\n");
 	return -ENODEV;
 }
 
@@ -261,12 +413,30 @@ static int nvt_set_crc_bank(struct nvt_ts *ts, u32 des_addr, u32 sram_addr,
 
 	buf[0] = size & 0xff;
 	buf[1] = (size >> 8) & 0xff;
-	ret = nvt_reg_write(ts, length_addr, buf, 2);
+	buf[2] = (size >> 16) & 0x01;
+	/* the length register grew a third byte in the hw_crc 2 bootloader */
+	ret = nvt_reg_write(ts, length_addr, buf, ts->mmap->hw_crc > 1 ? 3 : 2);
 	if (ret)
 		return ret;
 
 	put_unaligned_le32(crc, buf);
 	return nvt_reg_write(ts, checksum_addr, buf, 4);
+}
+
+/*
+ * Host-side checksum for bootloaders without CRC hardware. Novatek's own
+ * algorithm: sum of size+1 bytes plus the size, two's-complemented. The bin
+ * header carries no golden values for these parts, so the driver computes them
+ * and compares against what the firmware reports once it is running.
+ */
+static u32 nvt_checksum(const u8 *data, u32 size)
+{
+	u32 checksum = 0, i;
+
+	for (i = 0; i < size + 1; i++)
+		checksum += data[i];
+
+	return ~(checksum + size) + 1;
 }
 
 /*
@@ -278,7 +448,7 @@ static int nvt_set_crc_bank(struct nvt_ts *ts, u32 des_addr, u32 sram_addr,
  */
 static int nvt_bld_crc_enable(struct nvt_ts *ts)
 {
-	return nvt_write_byte(ts, NVT_BLD_CRC_EN_ADDR, BIT(7));
+	return nvt_write_byte(ts, ts->mmap->bld_crc_en, BIT(7));
 }
 
 /* clear reset status and issue the "enable fw crc" host command */
@@ -286,20 +456,63 @@ static int nvt_fw_crc_enable(struct nvt_ts *ts)
 {
 	int ret;
 
-	ret = nvt_write_byte(ts, NVT_EVENT_BUF_ADDR + NVT_EVENT_MAP_RESET_COMPLETE, 0x00);
+	ret = nvt_write_byte(ts, ts->mmap->event_buf + NVT_EVENT_MAP_RESET_COMPLETE, 0x00);
 	if (ret)
 		return ret;
 
-	return nvt_write_byte(ts, NVT_EVENT_BUF_ADDR + NVT_EVENT_MAP_HOST_CMD, 0xae);
+	return nvt_write_byte(ts, ts->mmap->event_buf + NVT_EVENT_MAP_HOST_CMD, 0xae);
 }
 
 static int nvt_boot_ready(struct nvt_ts *ts)
 {
 	int ret;
 
-	ret = nvt_write_byte(ts, NVT_BOOT_RDY_ADDR, 1);
+	ret = nvt_write_byte(ts, ts->mmap->boot_rdy, 1);
 	mdelay(5);
-	return ret;
+	if (ret || ts->mmap->hw_crc)
+		return ret;
+
+	/*
+	 * Bootloaders without CRC hardware need the ready bit taken back down
+	 * and the power-on reset released by hand before the firmware runs.
+	 */
+	ret = nvt_write_byte(ts, ts->mmap->boot_rdy, 0);
+	if (ret)
+		return ret;
+
+	return nvt_write_byte(ts, ts->mmap->por_cd, 0xa0);
+}
+
+/*
+ * hw_crc == 0 only: after the firmware boots it publishes one 32-bit checksum
+ * per partition. Compare them against what we computed over the bin.
+ */
+static int nvt_check_fw_checksum(struct nvt_ts *ts, const struct nvt_fw_bin *map,
+				 u32 partitions)
+{
+	u8 buf[4];
+	u32 i, fw_crc;
+	int ret;
+
+	for (i = 0; i < partitions; i++) {
+		if (!map[i].size)
+			continue;
+
+		ret = nvt_reg_read(ts, ts->mmap->r_ilm_checksum + i * 4, buf,
+				   sizeof(buf));
+		if (ret)
+			return ret;
+
+		fw_crc = get_unaligned_le32(buf);
+		if (fw_crc != map[i].crc) {
+			dev_err(&ts->spi->dev,
+				"partition %u checksum mismatch: bin 0x%08x fw 0x%08x\n",
+				i, map[i].crc, fw_crc);
+			return -EIO;
+		}
+	}
+
+	return 0;
 }
 
 static int nvt_wait_reset_state(struct nvt_ts *ts, u8 min_state)
@@ -309,7 +522,7 @@ static int nvt_wait_reset_state(struct nvt_ts *ts, u8 min_state)
 
 	for (retry = 0; retry < 50; retry++) {
 		ret = nvt_reg_read(ts,
-				   NVT_EVENT_BUF_ADDR + NVT_EVENT_MAP_RESET_COMPLETE,
+				   ts->mmap->event_buf + NVT_EVENT_MAP_RESET_COMPLETE,
 				   &state, 1);
 		if (!ret && state >= min_state && state <= NVT_RESET_STATE_MAX)
 			return 0;
@@ -322,9 +535,65 @@ static int nvt_wait_reset_state(struct nvt_ts *ts, u8 min_state)
 }
 
 /*
+ * Dump what the bootloader made of the download. Called once when the reset
+ * poll has given up, to tell "the image never landed in SRAM" apart from "it
+ * landed but the bootloader rejected its checksum" apart from "the controller
+ * stopped answering entirely".
+ */
+static void nvt_dump_state(struct nvt_ts *ts, const u8 *data,
+			   const struct nvt_fw_bin *map)
+{
+	struct device *dev = &ts->spi->dev;
+	u8 buf[8], id[6];
+	int i;
+
+	if (!nvt_reg_read(ts, NVT_CHIP_ID_ADDR, id, sizeof(id)))
+		dev_err(dev, "post-fail chip id: %02x %02x %02x %02x %02x %02x\n",
+			id[0], id[1], id[2], id[3], id[4], id[5]);
+	else
+		dev_err(dev, "post-fail chip id: read failed\n");
+
+	if (!nvt_reg_read(ts, ts->mmap->r_ilm_checksum, buf, 8))
+		dev_err(dev, "fw crc: ilm 0x%08x (want 0x%08x) dlm 0x%08x (want 0x%08x)\n",
+			get_unaligned_le32(buf), map[0].crc,
+			get_unaligned_le32(buf + 4), map[1].crc);
+
+	if (!nvt_reg_read(ts, ts->mmap->bld_crc_en, buf, 1))
+		dev_err(dev, "bld_crc_en 0x%02x, ", buf[0]);
+	if (!nvt_reg_read(ts, NVT_SPI_RD_FAST_ADDR, buf, 1))
+		dev_err(dev, "spi_rd_fast 0x%02x\n", buf[0]);
+
+	/* did the ILM bytes actually land in SRAM? */
+	if (!nvt_reg_read(ts, map[0].sram_addr, buf, 8)) {
+		dev_err(dev, "ilm sram: %8ph\n", buf);
+		dev_err(dev, "ilm bin : %8ph\n", &data[map[0].bin_addr]);
+	}
+
+	for (i = 0; i < NVT_ILM_DLM_NUM; i++)
+		dev_err(dev, "part %d: bin 0x%x sram 0x%x size %u crc 0x%08x\n",
+			i, map[i].bin_addr, map[i].sram_addr, map[i].size,
+			map[i].crc);
+
+	/*
+	 * Does a bootloader reset bring the register bank back? If it does, the
+	 * bank was merely hidden by whatever state the download left the chip
+	 * in, rather than the SPI link having gone bad.
+	 */
+	nvt_bootloader_reset(ts);
+	if (!nvt_reg_read(ts, ts->mmap->bld_crc_en, buf, 1))
+		dev_err(dev, "after reset: bld_crc_en 0x%02x, ", buf[0]);
+	if (!nvt_reg_read(ts, ts->mmap->event_buf + NVT_EVENT_MAP_RESET_COMPLETE,
+			  buf, 1))
+		dev_err(dev, "reset_complete 0x%02x, ", buf[0]);
+	if (!nvt_reg_read(ts, map[0].sram_addr, buf, 8))
+		dev_err(dev, "ilm sram %8ph\n", buf);
+}
+
+/*
  * Parse the firmware bin header and download every partition to SRAM, then
- * arm the bootloader CRC check and boot the firmware. NT36672A uses the
- * hardware-CRC path (golden CRCs are embedded in the bin header).
+ * boot the firmware. Parts with CRC hardware (hw_crc != 0) take the golden
+ * checksums straight from the bin header and let the bootloader verify them;
+ * the rest are verified by the host after boot.
  */
 static int nvt_download_firmware(struct nvt_ts *ts, const struct firmware *fw)
 {
@@ -379,12 +648,32 @@ static int nvt_download_firmware(struct nvt_ts *ts, const struct firmware *fw)
 			map[i].crc       = get_unaligned_le32(&data[pos + 12]);
 		}
 
-		if ((u64)map[i].bin_addr + map[i].size > fw->size)
+		/*
+		 * Both the SRAM write and the host checksum touch size+1 bytes,
+		 * so the partition must end strictly inside the bin.
+		 */
+		if ((u64)map[i].bin_addr + map[i].size >= fw->size)
 			goto err_range;
+
+		/* no CRC hardware: the bin's crc field is unused, compute one */
+		if (!ts->mmap->hw_crc)
+			map[i].crc = nvt_checksum(&data[map[i].bin_addr],
+						  map[i].size);
 	}
 
 	for (retry = 3; retry > 0; retry--) {
 		nvt_bootloader_reset(ts);
+
+		/*
+		 * With CRC hardware the marker is cleared later by
+		 * nvt_fw_crc_enable(); without it, clear it here.
+		 */
+		ret = 0;
+		if (!ts->mmap->hw_crc)
+			ret = nvt_write_byte(ts, ts->mmap->event_buf +
+						 NVT_EVENT_MAP_RESET_COMPLETE, 0x00);
+		if (ret)
+			continue;
 
 		for (i = 0; i < partitions; i++) {
 			if (!map[i].size)
@@ -398,31 +687,50 @@ static int nvt_download_firmware(struct nvt_ts *ts, const struct firmware *fw)
 		if (ret)
 			continue;
 
-		ret = nvt_set_crc_bank(ts, NVT_ILM_DES_ADDR, map[0].sram_addr,
-				       NVT_ILM_LENGTH_ADDR, map[0].size,
-				       NVT_G_ILM_CHECKSUM_ADDR, map[0].crc);
-		if (ret)
-			continue;
-		ret = nvt_set_crc_bank(ts, NVT_DLM_DES_ADDR, map[1].sram_addr,
-				       NVT_DLM_LENGTH_ADDR, map[1].size,
-				       NVT_G_DLM_CHECKSUM_ADDR, map[1].crc);
-		if (ret)
-			continue;
+		if (ts->mmap->hw_crc) {
+			ret = nvt_set_crc_bank(ts, ts->mmap->ilm_des,
+					       map[0].sram_addr,
+					       ts->mmap->ilm_length, map[0].size,
+					       ts->mmap->g_ilm_checksum,
+					       map[0].crc);
+			if (ret)
+				continue;
+			ret = nvt_set_crc_bank(ts, ts->mmap->dlm_des,
+					       map[1].sram_addr,
+					       ts->mmap->dlm_length, map[1].size,
+					       ts->mmap->g_dlm_checksum,
+					       map[1].crc);
+			if (ret)
+				continue;
 
-		ret = nvt_bld_crc_enable(ts);
-		if (ret)
-			continue;
-		ret = nvt_fw_crc_enable(ts);
-		if (ret)
-			continue;
+			ret = nvt_bld_crc_enable(ts);
+			if (ret)
+				continue;
+			ret = nvt_fw_crc_enable(ts);
+			if (ret)
+				continue;
+		}
+
 		ret = nvt_boot_ready(ts);
 		if (ret)
 			continue;
 
 		ret = nvt_wait_reset_state(ts, NVT_RESET_STATE_INIT);
-		if (!ret)
-			break;
+		if (ret)
+			continue;
+
+		/* without CRC hardware the host has to verify the download */
+		if (!ts->mmap->hw_crc) {
+			ret = nvt_check_fw_checksum(ts, map, partitions);
+			if (ret)
+				continue;
+		}
+
+		break;
 	}
+
+	if (ret)
+		nvt_dump_state(ts, data, map);
 
 	kfree(map);
 	return ret;
@@ -442,7 +750,7 @@ static irqreturn_t nvt_ts_irq(int irq, void *dev_id)
 	int finger_cnt = 0;
 	int i, ret;
 
-	ret = nvt_reg_read(ts, NVT_EVENT_BUF_ADDR, point, sizeof(point));
+	ret = nvt_reg_read(ts, ts->mmap->event_buf, point, sizeof(point));
 	if (ret)
 		return IRQ_HANDLED;
 
@@ -592,6 +900,7 @@ static int nvt_ts_probe(struct spi_device *spi)
 	nvt_eng_reset(ts);
 	msleep(10);
 
+
 	ret = nvt_check_chip_id(ts);
 	if (ret)
 		return dev_err_probe(dev, ret, "no NT36672A found\n");
@@ -629,7 +938,7 @@ static int nvt_ts_probe(struct spi_device *spi)
 		return dev_err_probe(dev, ret, "failed to init mt slots\n");
 
 	/* leave the page pointed at the event buffer for the report path */
-	ret = nvt_set_page(ts, NVT_EVENT_BUF_ADDR);
+	ret = nvt_set_page(ts, ts->mmap->event_buf);
 	if (ret)
 		return ret;
 
