@@ -63,6 +63,7 @@
 
 #define NVT_ILM_DLM_NUM			2
 
+
 /*
  * Novatek ships several TDDI controllers behind the same SPI protocol but with
  * the bootloader registers at different addresses, so the map has to be picked
@@ -499,7 +500,11 @@ static int nvt_boot_ready(struct nvt_ts *ts)
 	/*
 	 * Bootloaders without CRC hardware need the ready bit taken back down
 	 * and the power-on reset released by hand before the firmware runs.
+	 * Only the parts that document a POR_CD register have one.
 	 */
+	if (!ts->mmap->por_cd)
+		return 0;
+
 	ret = nvt_write_byte(ts, ts->mmap->boot_rdy, 0);
 	if (ret)
 		return ret;
@@ -582,49 +587,44 @@ static void nvt_dump_state(struct nvt_ts *ts, const u8 *data,
 			   const struct nvt_fw_bin *map)
 {
 	struct device *dev = &ts->spi->dev;
-	u8 buf[8], id[6];
-	int i;
+	u8 buf[16], id[6];
+	bool saved = ts->fast_read;
+	int i, f;
 
 	if (!nvt_reg_read(ts, NVT_CHIP_ID_ADDR, id, sizeof(id)))
-		dev_err(dev, "post-fail chip id: %02x %02x %02x %02x %02x %02x\n",
-			id[0], id[1], id[2], id[3], id[4], id[5]);
-	else
-		dev_err(dev, "post-fail chip id: read failed\n");
+		dev_err(dev, "post-fail chip id: %6ph\n", id);
 
+	/* did the image actually land in SRAM? compare against the bin */
+	if (!nvt_reg_read(ts, map[0].sram_addr, buf, 16)) {
+		dev_err(dev, "ilm sram: %16ph\n", buf);
+		dev_err(dev, "ilm bin : %16ph\n", &data[map[0].bin_addr]);
+		dev_err(dev, "ilm %s\n",
+			memcmp(buf, &data[map[0].bin_addr], 16) ? "MISMATCH" : "matches");
+	}
+
+	/* the bootloader's own computed CRCs, against the golden values */
 	if (!nvt_reg_read(ts, ts->mmap->r_ilm_checksum, buf, 8))
-		dev_err(dev, "fw crc: ilm 0x%08x (want 0x%08x) dlm 0x%08x (want 0x%08x)\n",
+		dev_err(dev, "bootloader crc: ilm 0x%08x (want 0x%08x) dlm 0x%08x (want 0x%08x)\n",
 			get_unaligned_le32(buf), map[0].crc,
 			get_unaligned_le32(buf + 4), map[1].crc);
 
 	if (!nvt_reg_read(ts, ts->mmap->bld_crc_en, buf, 1))
-		dev_err(dev, "bld_crc_en 0x%02x, ", buf[0]);
-	if (!nvt_reg_read(ts, NVT_SPI_RD_FAST_ADDR, buf, 1))
-		dev_err(dev, "spi_rd_fast 0x%02x\n", buf[0]);
-
-	/* did the ILM bytes actually land in SRAM? */
-	if (!nvt_reg_read(ts, map[0].sram_addr, buf, 8)) {
-		dev_err(dev, "ilm sram: %8ph\n", buf);
-		dev_err(dev, "ilm bin : %8ph\n", &data[map[0].bin_addr]);
-	}
-
-	for (i = 0; i < NVT_ILM_DLM_NUM; i++)
-		dev_err(dev, "part %d: bin 0x%x sram 0x%x size %u crc 0x%08x\n",
-			i, map[i].bin_addr, map[i].sram_addr, map[i].size,
-			map[i].crc);
+		dev_err(dev, "bld_crc_en 0x%02x\n", buf[0]);
 
 	/*
-	 * Does a bootloader reset bring the register bank back? If it does, the
-	 * bank was merely hidden by whatever state the download left the chip
-	 * in, rather than the SPI link having gone bad.
+	 * Sweep the event buffer in both framings looking for a plausible
+	 * reset-complete byte. If 0xa0..0xaf turns up at an offset other than
+	 * 0x60, this panel's event map is not where we think it is.
 	 */
-	nvt_bootloader_reset(ts);
-	if (!nvt_reg_read(ts, ts->mmap->bld_crc_en, buf, 1))
-		dev_err(dev, "after reset: bld_crc_en 0x%02x, ", buf[0]);
-	if (!nvt_reg_read(ts, ts->mmap->event_buf + NVT_EVENT_MAP_RESET_COMPLETE,
-			  buf, 1))
-		dev_err(dev, "reset_complete 0x%02x, ", buf[0]);
-	if (!nvt_reg_read(ts, map[0].sram_addr, buf, 8))
-		dev_err(dev, "ilm sram %8ph\n", buf);
+	for (f = 0; f < 2; f++) {
+		ts->fast_read = f;
+		for (i = 0x40; i < 0x80; i += 16) {
+			if (nvt_reg_read(ts, ts->mmap->event_buf + i, buf, 16))
+				continue;
+			dev_err(dev, "evbuf[fr=%d] +%02x: %16ph\n", f, i, buf);
+		}
+	}
+	ts->fast_read = saved;
 }
 
 /*
@@ -639,6 +639,7 @@ static int nvt_download_firmware(struct nvt_ts *ts, const struct firmware *fw)
 	struct nvt_fw_bin *map;
 	u32 header_size, pos, i;
 	u32 info_num = 0, ovly_num = 0, ovly_info, partitions;
+	bool hw_crc = ts->mmap->hw_crc;
 	int ret, retry;
 
 	if (fw->size < 0x30)
@@ -694,7 +695,7 @@ static int nvt_download_firmware(struct nvt_ts *ts, const struct firmware *fw)
 			goto err_range;
 
 		/* no CRC hardware: the bin's crc field is unused, compute one */
-		if (!ts->mmap->hw_crc)
+		if (!hw_crc)
 			map[i].crc = nvt_checksum(&data[map[i].bin_addr],
 						  map[i].size);
 	}
@@ -707,7 +708,7 @@ static int nvt_download_firmware(struct nvt_ts *ts, const struct firmware *fw)
 		 * nvt_fw_crc_enable(); without it, clear it here.
 		 */
 		ret = 0;
-		if (!ts->mmap->hw_crc)
+		if (!hw_crc)
 			ret = nvt_write_byte(ts, ts->mmap->event_buf +
 						 NVT_EVENT_MAP_RESET_COMPLETE, 0x00);
 		if (ret)
@@ -725,7 +726,7 @@ static int nvt_download_firmware(struct nvt_ts *ts, const struct firmware *fw)
 		if (ret)
 			continue;
 
-		if (ts->mmap->hw_crc) {
+		if (hw_crc) {
 			ret = nvt_set_crc_bank(ts, ts->mmap->ilm_des,
 					       map[0].sram_addr,
 					       ts->mmap->ilm_length, map[0].size,
@@ -758,7 +759,7 @@ static int nvt_download_firmware(struct nvt_ts *ts, const struct firmware *fw)
 			continue;
 
 		/* without CRC hardware the host has to verify the download */
-		if (!ts->mmap->hw_crc) {
+		if (!hw_crc) {
 			ret = nvt_check_fw_checksum(ts, map, partitions);
 			if (ret)
 				continue;
