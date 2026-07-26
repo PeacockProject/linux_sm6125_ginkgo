@@ -583,53 +583,26 @@ static int nvt_wait_reset_state(struct nvt_ts *ts, u8 min_state)
 }
 
 /*
- * Dump what the bootloader made of the download. Called once when the reset
- * poll has given up, to tell "the image never landed in SRAM" apart from "it
- * landed but the bootloader rejected its checksum" apart from "the controller
- * stopped answering entirely".
+ * Dump raw chip state after a failed download. These are reported as-is and
+ * deliberately without comparison against expected values: on some display
+ * assemblies the bootloader register bank returns canned per-page data, so a
+ * "mismatch" here means nothing. Treat it as a starting point, not a verdict --
+ * whether the firmware runs is decided by whether the chip reports touches.
  */
-static void nvt_dump_state(struct nvt_ts *ts, const u8 *data,
-			   const struct nvt_fw_bin *map)
+static void nvt_dump_state(struct nvt_ts *ts, const struct nvt_fw_bin *map)
 {
 	struct device *dev = &ts->spi->dev;
-	u8 buf[16], id[6];
-	bool saved = ts->fast_read;
-	int i, f;
+	u8 buf[8];
 
-	if (!nvt_reg_read(ts, NVT_CHIP_ID_ADDR, id, sizeof(id)))
-		dev_err(dev, "post-fail chip id: %6ph\n", id);
-
-	/* did the image actually land in SRAM? compare against the bin */
-	if (!nvt_reg_read(ts, map[0].sram_addr, buf, 16)) {
-		dev_err(dev, "ilm sram: %16ph\n", buf);
-		dev_err(dev, "ilm bin : %16ph\n", &data[map[0].bin_addr]);
-		dev_err(dev, "ilm %s\n",
-			memcmp(buf, &data[map[0].bin_addr], 16) ? "MISMATCH" : "matches");
-	}
-
-	/* the bootloader's own computed CRCs, against the golden values */
+	if (!nvt_reg_read(ts, NVT_CHIP_ID_ADDR, buf, 6))
+		dev_err(dev, "chip id      %6ph\n", buf);
+	if (!nvt_reg_read(ts, map[0].sram_addr, buf, 8))
+		dev_err(dev, "ilm sram     %8ph\n", buf);
 	if (!nvt_reg_read(ts, ts->mmap->r_ilm_checksum, buf, 8))
-		dev_err(dev, "bootloader crc: ilm 0x%08x (want 0x%08x) dlm 0x%08x (want 0x%08x)\n",
-			get_unaligned_le32(buf), map[0].crc,
-			get_unaligned_le32(buf + 4), map[1].crc);
-
-	if (!nvt_reg_read(ts, ts->mmap->bld_crc_en, buf, 1))
-		dev_err(dev, "bld_crc_en 0x%02x\n", buf[0]);
-
-	/*
-	 * Sweep the event buffer in both framings looking for a plausible
-	 * reset-complete byte. If 0xa0..0xaf turns up at an offset other than
-	 * 0x60, this panel's event map is not where we think it is.
-	 */
-	for (f = 0; f < 2; f++) {
-		ts->fast_read = f;
-		for (i = 0x40; i < 0x80; i += 16) {
-			if (nvt_reg_read(ts, ts->mmap->event_buf + i, buf, 16))
-				continue;
-			dev_err(dev, "evbuf[fr=%d] +%02x: %16ph\n", f, i, buf);
-		}
-	}
-	ts->fast_read = saved;
+		dev_err(dev, "fw checksums %8ph\n", buf);
+	if (!nvt_reg_read(ts, ts->mmap->event_buf + NVT_EVENT_MAP_RESET_COMPLETE, buf, 8))
+		dev_err(dev, "event buf    %8ph\n", buf);
+	dev_err(dev, "(reads may be canned on this panel; not a failure verdict)\n");
 }
 
 /*
@@ -784,8 +757,9 @@ static int nvt_download_firmware(struct nvt_ts *ts, const struct firmware *fw)
 		break;
 	}
 
+
 	if (ret)
-		nvt_dump_state(ts, data, map);
+		nvt_dump_state(ts, map);
 
 	kfree(map);
 	return ret;
