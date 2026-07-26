@@ -191,6 +191,8 @@ struct nvt_ts {
 	struct regulator_bulk_data supplies[3];
 	const struct nvt_mem_map *mmap;
 	const char *fw_name;
+	/* firmware turns SPI fast-read on, which shifts replies by one bit */
+	bool fast_read;
 	u32 abs_x_max;
 	u32 abs_y_max;
 	u8 *xbuf;	/* DMA-safe tx (also holds SRAM chunks) */
@@ -259,19 +261,12 @@ static int nvt_reg_write(struct nvt_ts *ts, u32 addr, const u8 *data, size_t cou
 /* read @count bytes from register @addr */
 static int nvt_reg_read(struct nvt_ts *ts, u32 addr, u8 *data, size_t count)
 {
-	static const u8 zero;
+	size_t i, len = count;
 	int ret;
 
-	/*
-	 * Once the firmware is running it turns SPI fast-read on, which inserts
-	 * an extra dummy *bit* and so misaligns every following read by one bit:
-	 * the reset-complete byte then reads 0x40 instead of 0xa0. Clearing
-	 * fast-read before each read keeps the single-dummy-byte framing
-	 * byte-aligned. The vendor driver only clears it in bootloader_reset, so
-	 * it must handle the dummy bit some other way; doing likewise here
-	 * regresses the download, so keep the clear until that is understood.
-	 */
-	nvt_reg_write(ts, NVT_SPI_RD_FAST_ADDR, &zero, 1);
+	/* fast-read shifts the reply, so one more byte is needed to rebuild it */
+	if (ts->fast_read)
+		len++;
 
 	ret = nvt_set_page(ts, addr);
 	if (ret)
@@ -284,14 +279,27 @@ static int nvt_reg_read(struct nvt_ts *ts, u32 addr, u8 *data, size_t count)
 	 * vendor driver does.
 	 */
 	ts->xbuf[0] = NVT_READ_MASK(addr & 0x7f);
-	memset(ts->xbuf + 1, 0, count + 1);
+	memset(ts->xbuf + 1, 0, len + 1);
 
-	ret = nvt_spi_read_raw(ts, count + 1);
+	ret = nvt_spi_read_raw(ts, len + 1);
 	if (ret)
 		return ret;
 
 	/* the chip returns two leading bytes (offset echo + dummy) */
-	memcpy(data, ts->rbuf + 2, count);
+	if (!ts->fast_read) {
+		memcpy(data, ts->rbuf + 2, count);
+		return 0;
+	}
+
+	/*
+	 * With fast-read enabled the controller emits one extra dummy bit before
+	 * the data, so every byte arrives shifted up by one and each byte's top
+	 * bit is the previous byte's last bit. Undo that: the reset-complete
+	 * byte reads 0x40 this way where the real value is 0xa0.
+	 */
+	for (i = 0; i < count; i++)
+		data[i] = ((ts->rbuf[1 + i] & 1) << 7) | (ts->rbuf[2 + i] >> 1);
+
 	return 0;
 }
 
@@ -312,7 +320,9 @@ static void nvt_bootloader_reset(struct nvt_ts *ts)
 {
 	nvt_write_byte(ts, NVT_SWRST_N8_ADDR, 0x69);
 	mdelay(5);
+	/* the bootloader comes up with fast-read off; keep it that way */
 	nvt_write_byte(ts, NVT_SPI_RD_FAST_ADDR, 0x00);
+	ts->fast_read = false;
 }
 
 /* --- chip detection -------------------------------------------------------- */
@@ -531,15 +541,29 @@ static int nvt_check_fw_checksum(struct nvt_ts *ts, const struct nvt_fw_bin *map
 
 static int nvt_wait_reset_state(struct nvt_ts *ts, u8 min_state)
 {
+	u32 addr = ts->mmap->event_buf + NVT_EVENT_MAP_RESET_COMPLETE;
 	u8 state = 0;
 	int ret, retry;
 
 	for (retry = 0; retry < 50; retry++) {
-		ret = nvt_reg_read(ts,
-				   ts->mmap->event_buf + NVT_EVENT_MAP_RESET_COMPLETE,
-				   &state, 1);
+		ret = nvt_reg_read(ts, addr, &state, 1);
 		if (!ret && state >= min_state && state <= NVT_RESET_STATE_MAX)
 			return 0;
+
+		/*
+		 * The firmware enables fast-read at some point while booting, and
+		 * from then on replies are shifted a bit. We cannot see the write,
+		 * so try the other framing before deciding this poll failed, and
+		 * keep whichever one produces a sane state.
+		 */
+		ts->fast_read = !ts->fast_read;
+		ret = nvt_reg_read(ts, addr, &state, 1);
+		if (!ret && state >= min_state && state <= NVT_RESET_STATE_MAX) {
+			dev_dbg(&ts->spi->dev, "fast-read framing now %d\n",
+				ts->fast_read);
+			return 0;
+		}
+		ts->fast_read = !ts->fast_read;
 
 		usleep_range(10000, 11000);
 	}
