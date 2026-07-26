@@ -194,6 +194,21 @@
 		qcom,micbias3-microvolt = <2700000>;
 		qcom,micbias4-microvolt = <2700000>;
 
+		/*
+		 * MBHC thresholds. Without these the driver warns and leaves the
+		 * button thresholds at zero, so with nothing plugged in every
+		 * measurement reads as a headset-button press and the jack input
+		 * device spews key events. Standard WCD93xx values; downstream
+		 * only records that both the HPHL and ground jack switches are
+		 * the normally-closed type (qcom,msm-mbhc-{hphl,gnd}-swh = 1).
+		 */
+		qcom,mbhc-buttons-vthreshold-microvolt = <75000 150000 237000 500000
+							 500000 500000 500000 500000>;
+		qcom,mbhc-headset-vthreshold-microvolt = <1700000>;
+		qcom,mbhc-headphone-vthreshold-microvolt = <50000>;
+		qcom,hphl-jack-type-normally-closed;
+		qcom,ground-jack-type-normally-closed;
+
 		qcom,rx-device = <&wcd9375_rx>;
 		qcom,tx-device = <&wcd9375_tx>;
 
@@ -649,6 +664,14 @@
 		 * map 1:1 onto the RX master's five ports.
 		 */
 		qcom,rx-port-mapping = <1 2 3 4 5>;
+
+		/*
+		 * Slave-to-master channel map, in slave port channel order:
+		 * hph_l, hph_r, clsh, comp_l, comp_r, lo, dsd_r, dsd_l.
+		 * Without it the SoundWire codec falls back to the device's own
+		 * channel mask, which does not match the master's port config.
+		 */
+		qcom,rx-channel-mapping = /bits/ 8 <1 2 1 1 2 1 1 2>;
 	};
 };
 
@@ -665,6 +688,12 @@
 		 * 4 (DMIC4-7) onto master ports 1, 1, 2, 3.
 		 */
 		qcom,tx-port-mapping = <1 1 2 3>;
+
+		/*
+		 * Slave port channel order: adc1, adc2, adc3, dmic0, dmic1,
+		 * mbhc, dmic2, dmic3, dmic4, dmic5, dmic6, dmic7.
+		 */
+		qcom,tx-channel-mapping = /bits/ 8 <1 2 1 1 2 3 3 4 1 2 3 4>;
 	};
 };
 
