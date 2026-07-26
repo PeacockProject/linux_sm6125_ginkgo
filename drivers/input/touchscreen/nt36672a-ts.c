@@ -21,6 +21,7 @@
 #include <linux/interrupt.h>
 #include <linux/module.h>
 #include <linux/of.h>
+#include <linux/pm_runtime.h>
 #include <linux/regulator/consumer.h>
 #include <linux/slab.h>
 #include <linux/spi/spi.h>
@@ -268,18 +269,16 @@ static int nvt_set_crc_bank(struct nvt_ts *ts, u32 des_addr, u32 sram_addr,
 	return nvt_reg_write(ts, checksum_addr, buf, 4);
 }
 
-/* enable the bootloader HW-CRC check (RMW bit7 of BLD_CRC_EN) */
+/*
+ * Enable the bootloader HW-CRC check. Downstream RMWs bit7 into what it reads
+ * back, but reads of this register are not reliable before the firmware runs
+ * (instrumented boots on ginkgo read a constant 0xff here, which an RMW would
+ * turn into writing 1s to all seven unknown low bits). Write the known reset
+ * value with only bit7 set instead.
+ */
 static int nvt_bld_crc_enable(struct nvt_ts *ts)
 {
-	u8 val;
-	int ret;
-
-	ret = nvt_reg_read(ts, NVT_BLD_CRC_EN_ADDR, &val, 1);
-	if (ret)
-		return ret;
-
-	val |= BIT(7);
-	return nvt_reg_write(ts, NVT_BLD_CRC_EN_ADDR, &val, 1);
+	return nvt_write_byte(ts, NVT_BLD_CRC_EN_ADDR, BIT(7));
 }
 
 /* clear reset status and issue the "enable fw crc" host command */
@@ -526,6 +525,14 @@ static int nvt_ts_probe(struct spi_device *spi)
 	if (ret)
 		return dev_err_probe(dev, ret, "spi setup failed\n");
 
+	/*
+	 * Downstream pins the GENI serial engine awake for the lifetime of the
+	 * driver (pm_runtime_get on the SPI master in nvt_ts_probe): the
+	 * NT36672A misbehaves when the controller runtime-suspends and the bus
+	 * pins drop to their sleep state between transfers. Mirror that.
+	 */
+	pm_runtime_get_sync(spi->controller->dev.parent);
+
 	ts = devm_kzalloc(dev, sizeof(*ts), GFP_KERNEL);
 	if (!ts)
 		return -ENOMEM;
@@ -548,6 +555,11 @@ static int nvt_ts_probe(struct spi_device *spi)
 	ts->supplies[0].supply = "vddio";
 	ts->supplies[1].supply = "lab";
 	ts->supplies[2].supply = "ibb";
+	/* downstream display-stack load votes; without them the RPM can leave
+	 * vddio in low-power mode during the firmware download */
+	ts->supplies[0].init_load_uA = 62000;
+	ts->supplies[1].init_load_uA = 100000;
+	ts->supplies[2].init_load_uA = 100000;
 	ret = devm_regulator_bulk_get(dev, ARRAY_SIZE(ts->supplies), ts->supplies);
 	if (ret)
 		return dev_err_probe(dev, ret, "failed to get regulators\n");

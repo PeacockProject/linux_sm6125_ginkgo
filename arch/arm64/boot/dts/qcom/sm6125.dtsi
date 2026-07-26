@@ -690,10 +690,15 @@
 			};
 
 			qup_spi2_sleep: qup-spi2-sleep-state {
+				/*
+				 * Match downstream qupv3_se2_spi_sleep: pulled up,
+				 * never floating. The NT36672A TDDI on this bus
+				 * misbehaves if the bus floats between transfers.
+				 */
 				pins = "gpio6", "gpio7", "gpio8", "gpio9";
 				function = "gpio";
 				drive-strength = <6>;
-				bias-disable;
+				bias-pull-up;
 			};
 
 			qup_spi5_default: qup-spi5-default-state {

@@ -238,9 +238,16 @@
 		};
 
 		vreg_l9a: l9 {
-			/* WCN3990 vddio (wcn3990-pmu input, pwrseq-sequenced) */
+			/*
+			 * WCN3990 vddio (wcn3990-pmu input, pwrseq-sequenced) and
+			 * NT36672A TDDI vddio (panel + touch). Downstream's display
+			 * stack votes a 62 mA HPM load whenever the panel is up;
+			 * allow consumers to pass their load votes through so the
+			 * LDO is not stuck in low-power mode.
+			 */
 			regulator-min-microvolt = <1800000>;
 			regulator-max-microvolt = <1896000>;
+			regulator-allow-set-load;
 		};
 
 		vreg_l10a: l10 {
@@ -455,17 +462,26 @@
 	};
 
 	ts_int_default: ts-int-default-state {
+		/* match downstream ts_int_active: 8 mA, pulled up */
 		pins = "gpio88";
 		function = "gpio";
-		bias-disable;
+		drive-strength = <8>;
+		bias-pull-up;
 		input-enable;
 	};
 
 	ts_reset_default: ts-reset-default-state {
+		/*
+		 * Match downstream ts_reset_active exactly: 8 mA drive with
+		 * pull-up. At 2 mA / no bias the TP_RST net can sit below VIH
+		 * on units with higher leakage, holding the touch MCU in reset
+		 * (SPI chip-id still answers; SRAM/registers read as 0xff/0x7f
+		 * wallpaper and firmware never boots).
+		 */
 		pins = "gpio87";
 		function = "gpio";
-		drive-strength = <2>;
-		bias-disable;
+		drive-strength = <8>;
+		bias-pull-up;
 	};
 };
 
