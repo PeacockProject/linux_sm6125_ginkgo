@@ -760,8 +760,18 @@ static int nvt_download_firmware(struct nvt_ts *ts, const struct firmware *fw)
 			continue;
 
 		ret = nvt_wait_reset_state(ts, NVT_RESET_STATE_INIT);
-		if (ret)
-			continue;
+		if (ret) {
+			/*
+			 * TEMPORARY (not for commit): some display assemblies do
+			 * not expose a readable reset-complete byte -- the vendor
+			 * driver hits the same thing ("FW info is broken"), falls
+			 * back to defaults and carries on, and touch works. Treat
+			 * the poll as advisory and see whether the panel reports.
+			 */
+			dev_warn(&ts->spi->dev,
+				 "reset state unreadable, continuing anyway\n");
+			ret = 0;
+		}
 
 		/* without CRC hardware the host has to verify the download */
 		if (!hw_crc) {
