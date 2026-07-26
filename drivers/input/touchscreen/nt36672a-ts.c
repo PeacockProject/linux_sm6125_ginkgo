@@ -263,10 +263,13 @@ static int nvt_reg_read(struct nvt_ts *ts, u32 addr, u8 *data, size_t count)
 	int ret;
 
 	/*
-	 * Keep SPI fast-read disabled: when the running firmware turns it on it
-	 * inserts an extra read dummy bit, which misaligns every subsequent read
-	 * by one bit. Clearing it before each read keeps the single-dummy-byte
-	 * framing byte-aligned.
+	 * Once the firmware is running it turns SPI fast-read on, which inserts
+	 * an extra dummy *bit* and so misaligns every following read by one bit:
+	 * the reset-complete byte then reads 0x40 instead of 0xa0. Clearing
+	 * fast-read before each read keeps the single-dummy-byte framing
+	 * byte-aligned. The vendor driver only clears it in bootloader_reset, so
+	 * it must handle the dummy bit some other way; doing likewise here
+	 * regresses the download, so keep the clear until that is understood.
 	 */
 	nvt_reg_write(ts, NVT_SPI_RD_FAST_ADDR, &zero, 1);
 
@@ -440,15 +443,26 @@ static u32 nvt_checksum(const u8 *data, u32 size)
 }
 
 /*
- * Enable the bootloader HW-CRC check. Downstream RMWs bit7 into what it reads
- * back, but reads of this register are not reliable before the firmware runs
- * (instrumented boots on ginkgo read a constant 0xff here, which an RMW would
- * turn into writing 1s to all seven unknown low bits). Write the known reset
- * value with only bit7 set instead.
+ * Enable the bootloader HW-CRC check by setting bit 7, preserving the rest of
+ * the register.
+ *
+ * The seven low bits are not scratch: what they read back is panel specific.
+ * On one display assembly this register reads 0x00 and a bare write of BIT(7)
+ * happens to be correct; on another it reads with the low bits set, and
+ * clearing them stops the bootloader ever starting the firmware -- the download
+ * then fails with the reset-complete byte stuck. Read and OR, as the vendor
+ * driver does, so both behave.
  */
 static int nvt_bld_crc_enable(struct nvt_ts *ts)
 {
-	return nvt_write_byte(ts, ts->mmap->bld_crc_en, BIT(7));
+	u8 val;
+	int ret;
+
+	ret = nvt_reg_read(ts, ts->mmap->bld_crc_en, &val, 1);
+	if (ret)
+		return ret;
+
+	return nvt_write_byte(ts, ts->mmap->bld_crc_en, val | BIT(7));
 }
 
 /* clear reset status and issue the "enable fw crc" host command */
@@ -899,6 +913,7 @@ static int nvt_ts_probe(struct spi_device *spi)
 	/* reset over SPI (engine reset), then let the controller settle */
 	nvt_eng_reset(ts);
 	msleep(10);
+
 
 
 	ret = nvt_check_chip_id(ts);
