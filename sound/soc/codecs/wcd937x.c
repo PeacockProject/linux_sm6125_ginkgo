@@ -1332,7 +1332,15 @@ static int wcd937x_get_swr_port(struct snd_kcontrol *kcontrol,
 	wcd = wcd937x->sdw_priv[dai_id];
 	portidx = wcd->ch_info[ch_idx].port_num;
 
-	ucontrol->value.integer.value[0] = wcd->port_enable[portidx];
+	/*
+	 * Several controls share a port (HPHL and HPHR are both on
+	 * WCD937X_HPH_PORT), so a per-port enable flag cannot represent them.
+	 * Report this channel's own bit in the port's channel mask instead;
+	 * otherwise enabling HPHL makes HPHR read back as already enabled and
+	 * userspace skips writing it, leaving the right channel silent.
+	 */
+	ucontrol->value.integer.value[0] =
+		!!(wcd->port_config[portidx - 1].ch_mask & wcd->ch_info[ch_idx].ch_mask);
 
 	return 0;
 }
@@ -1355,12 +1363,10 @@ static int wcd937x_set_swr_port(struct snd_kcontrol *kcontrol,
 
 	enable = ucontrol->value.integer.value[0];
 
-	if (enable == wcd->port_enable[portidx]) {
-		wcd937x_connect_port(wcd, portidx, ch_idx, enable);
+	if (enable == !!(wcd->port_config[portidx - 1].ch_mask &
+			 wcd->ch_info[ch_idx].ch_mask))
 		return 0;
-	}
 
-	wcd->port_enable[portidx] = enable;
 	wcd937x_connect_port(wcd, portidx, ch_idx, enable);
 
 	return 1;
