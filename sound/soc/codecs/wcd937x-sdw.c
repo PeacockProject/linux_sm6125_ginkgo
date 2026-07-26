@@ -1024,6 +1024,9 @@ static int wcd9370_probe(struct sdw_slave *pdev,
 		pdev->prop.src_dpn_prop = wcd937x_dpn_prop;
 		wcd->ch_info = &wcd937x_sdw_tx_ch_info[0];
 
+		if (master_ch_mask_size > ARRAY_SIZE(wcd937x_sdw_tx_ch_info))
+			master_ch_mask_size = ARRAY_SIZE(wcd937x_sdw_tx_ch_info);
+
 		for (i = 0; i < master_ch_mask_size; i++)
 			wcd->ch_info[i].master_ch_mask = WCD937X_SWRM_CH_MASK(master_ch_mask[i]);
 
@@ -1040,6 +1043,9 @@ static int wcd9370_probe(struct sdw_slave *pdev,
 		pdev->prop.sink_ports = GENMASK(WCD937X_MAX_SWR_PORTS - 1, 0);
 		pdev->prop.sink_dpn_prop = wcd937x_dpn_prop;
 		wcd->ch_info = &wcd937x_sdw_rx_ch_info[0];
+
+		if (master_ch_mask_size > ARRAY_SIZE(wcd937x_sdw_rx_ch_info))
+			master_ch_mask_size = ARRAY_SIZE(wcd937x_sdw_rx_ch_info);
 
 		for (i = 0; i < master_ch_mask_size; i++)
 			wcd->ch_info[i].master_ch_mask = WCD937X_SWRM_CH_MASK(master_ch_mask[i]);
