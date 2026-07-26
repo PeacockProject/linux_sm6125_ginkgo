@@ -26,6 +26,7 @@
 #include <linux/slab.h>
 #include <linux/spi/spi.h>
 #include <linux/unaligned.h>
+#include <linux/workqueue.h>
 
 /* SPI framing: bit7 of the offset byte selects write; 0xff is the page cmd. */
 #define NVT_WRITE_MASK(a)		((a) | 0x80)
@@ -62,6 +63,9 @@
 #define NVT_MAX_MAJOR			255
 
 #define NVT_ILM_DLM_NUM			2
+
+/* vendor delay: download must follow the display reset sequence */
+#define NVT_FWU_DELAY_MS		15000
 
 
 /*
@@ -194,6 +198,7 @@ struct nvt_ts {
 	const char *fw_name;
 	/* firmware turns SPI fast-read on, which shifts replies by one bit */
 	bool fast_read;
+	struct delayed_work fwu_work;
 	u32 abs_x_max;
 	u32 abs_y_max;
 	u8 *xbuf;	/* DMA-safe tx (also holds SRAM chunks) */
@@ -859,12 +864,63 @@ static void nvt_ts_disable_regulators(void *data)
 	regulator_bulk_disable(ARRAY_SIZE(ts->supplies), ts->supplies);
 }
 
+/*
+ * Deferred firmware download. Runs well after probe so the panel driver has
+ * completed its reset sequence first; see the comment at the queue site.
+ */
+static void nvt_fw_update_work(struct work_struct *w)
+{
+	struct nvt_ts *ts = container_of(to_delayed_work(w), struct nvt_ts, fwu_work);
+	struct device *dev = &ts->spi->dev;
+	const struct firmware *fw;
+	int ret, i;
+
+	ret = request_firmware(&fw, ts->fw_name, dev);
+	if (ret) {
+		dev_err(dev, "failed to load %s (%d)\n", ts->fw_name, ret);
+		return;
+	}
+
+	/* retry a few times to ride out any transient SPI/power hiccup */
+	for (i = 0; i < 4; i++) {
+		ret = nvt_download_firmware(ts, fw);
+		if (!ret)
+			break;
+		dev_dbg(dev, "fw download attempt %d failed (%d)\n", i, ret);
+		msleep(300);
+	}
+	release_firmware(fw);
+	if (ret) {
+		dev_err(dev, "firmware download failed (%d)\n", ret);
+		return;
+	}
+
+	/* leave the page pointed at the event buffer for the report path */
+	if (nvt_set_page(ts, ts->mmap->event_buf))
+		return;
+
+	ret = devm_request_threaded_irq(dev, ts->spi->irq, NULL, nvt_ts_irq,
+					IRQF_ONESHOT, "nt36672a-ts", ts);
+	if (ret) {
+		dev_err(dev, "failed to request irq (%d)\n", ret);
+		return;
+	}
+
+	dev_info(dev, "firmware up, touch ready\n");
+}
+
+static void nvt_cancel_fwu_work(void *data)
+{
+	struct nvt_ts *ts = data;
+
+	cancel_delayed_work_sync(&ts->fwu_work);
+}
+
 static int nvt_ts_probe(struct spi_device *spi)
 {
 	struct device *dev = &spi->dev;
-	const struct firmware *fw;
 	struct nvt_ts *ts;
-	int ret, i;
+	int ret;
 
 	spi->mode = SPI_MODE_0;
 	spi->bits_per_word = 8;
@@ -945,22 +1001,6 @@ static int nvt_ts_probe(struct spi_device *spi)
 	if (ret)
 		return dev_err_probe(dev, ret, "no NT36672A found\n");
 
-	ret = request_firmware(&fw, ts->fw_name, dev);
-	if (ret)
-		return dev_err_probe(dev, ret, "failed to load %s\n", ts->fw_name);
-
-	/* retry a few times to ride out any transient SPI/power hiccup at boot */
-	for (i = 0; i < 4; i++) {
-		ret = nvt_download_firmware(ts, fw);
-		if (!ret)
-			break;
-		dev_dbg(dev, "fw download attempt %d failed (%d)\n", i, ret);
-		msleep(300);
-	}
-	release_firmware(fw);
-	if (ret)
-		return dev_err_probe(dev, ret, "firmware download failed\n");
-
 	ts->input = devm_input_allocate_device(dev);
 	if (!ts->input)
 		return -ENOMEM;
@@ -977,19 +1017,25 @@ static int nvt_ts_probe(struct spi_device *spi)
 	if (ret)
 		return dev_err_probe(dev, ret, "failed to init mt slots\n");
 
-	/* leave the page pointed at the event buffer for the report path */
-	ret = nvt_set_page(ts, ts->mmap->event_buf);
-	if (ret)
-		return ret;
-
-	ret = devm_request_threaded_irq(dev, spi->irq, NULL, nvt_ts_irq,
-					IRQF_ONESHOT, "nt36672a-ts", ts);
-	if (ret)
-		return dev_err_probe(dev, ret, "failed to request irq\n");
-
 	ret = input_register_device(ts->input);
 	if (ret)
 		return dev_err_probe(dev, ret, "failed to register input\n");
+
+	/*
+	 * Do not download here. The touch controller shares its die with the
+	 * display, and the vendor driver is explicit that the download has to
+	 * happen after the panel's reset sequence -- it queues the same work
+	 * 5 s after probe with the comment "please make sure boot update start
+	 * after display reset(RESX) sequence". Downloading during probe races
+	 * the panel driver, and on some display assemblies the controller then
+	 * never answers again.
+	 */
+	INIT_DELAYED_WORK(&ts->fwu_work, nvt_fw_update_work);
+	ret = devm_add_action_or_reset(dev, nvt_cancel_fwu_work, ts);
+	if (ret)
+		return ret;
+
+	schedule_delayed_work(&ts->fwu_work, msecs_to_jiffies(NVT_FWU_DELAY_MS));
 
 	return 0;
 }
