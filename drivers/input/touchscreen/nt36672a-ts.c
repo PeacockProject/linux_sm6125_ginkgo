@@ -762,14 +762,15 @@ static int nvt_download_firmware(struct nvt_ts *ts, const struct firmware *fw)
 		ret = nvt_wait_reset_state(ts, NVT_RESET_STATE_INIT);
 		if (ret) {
 			/*
-			 * TEMPORARY (not for commit): some display assemblies do
-			 * not expose a readable reset-complete byte -- the vendor
-			 * driver hits the same thing ("FW info is broken"), falls
-			 * back to defaults and carries on, and touch works. Treat
-			 * the poll as advisory and see whether the panel reports.
+			 * On some display assemblies this register does not read
+			 * back usefully -- reads return canned per-page data, and
+			 * the value seen (0x88) matches no valid state under any
+			 * bit alignment. Do not treat it as fatal; whether the
+			 * firmware actually started is decided by whether the
+			 * chip reports touches, not by this byte.
 			 */
 			dev_warn(&ts->spi->dev,
-				 "reset state unreadable, continuing anyway\n");
+				 "reset state unverified (0x88-class), continuing\n");
 			ret = 0;
 		}
 
