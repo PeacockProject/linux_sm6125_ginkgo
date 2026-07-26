@@ -19,25 +19,3 @@
 &wifi {
 	status = "disabled";
 };
-
-/*
- * Audio bring-up (2026-07-26): the spare test unit's modem is broken (tampered
- * baseband, watchdogs a few seconds after PAS start) and audio does not need
- * it — only the ADSP. Keep it off so the log is just the audio stack.
- */
-&remoteproc_mpss {
-	status = "disabled";
-};
-
-/*
- * Test-harness only: PID 1 replays the whole of pstore over the USB CDC-ACM
- * gadget on every boot, and a 4 MB ramoops region takes several minutes to
- * drain at gadget speed, which swamps the capture window. Shrink it to 256 KB
- * so a boot log is still preserved but the replay is a fraction of a second.
- */
-&{/reserved-memory/ramoops@61600000} {
-	reg = <0x0 0x61600000 0x0 0x40000>;
-	record-size = <0x8000>;
-	pmsg-size = <0x8000>;
-	console-size = <0x8000>;
-};
