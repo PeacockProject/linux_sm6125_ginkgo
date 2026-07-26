@@ -209,13 +209,19 @@
 		compatible = "qcom,sm8250-sndcard";
 		model = "Xiaomi-Redmi-Note-8-WCD9375";
 
+		/*
+		 * The TX macro on this LPASS revision exposes "TX SWR_INPUTn"
+		 * widgets, not the "TX SWR_ADCn" of the older sc7280/sm8250
+		 * variants -- naming a widget that does not exist makes
+		 * snd_soc_dapm_add_routes() fail and takes the whole card down.
+		 */
 		audio-routing = "IN1_HPHL", "HPHL_OUT",
 				"IN2_HPHR", "HPHR_OUT",
 				"AMIC1", "MIC BIAS1",
 				"AMIC2", "MIC BIAS2",
 				"AMIC3", "MIC BIAS3",
-				"TX SWR_ADC0", "ADC1_OUTPUT",
-				"TX SWR_ADC2", "ADC2_OUTPUT";
+				"TX SWR_INPUT0", "ADC1_OUTPUT",
+				"TX SWR_INPUT1", "ADC2_OUTPUT";
 
 		mm1-dai-link {
 			link-name = "MultiMedia1";

@@ -1985,6 +1985,20 @@
 		 * sm6115 compatibles apply: mclk/npl come from the ADSP over
 		 * APR (q6afecc) since there is no LPASS audio clock controller
 		 * exposed to the AP on this SoC.
+		 *
+		 * All three macros are clocked from the *TX* core clock, as on
+		 * every other mainline bolero platform (sm8250 and sc7280 both
+		 * feed rx/tx/va/wsa from TX_CORE_MCLK): the TX core clock is
+		 * the root of the whole bolero block. Asking the ADSP for the
+		 * per-macro ids downstream lists instead (0x30b VA, 0x30e RX)
+		 * gets AFE_SVC_CMD_SET_PARAM rejected with ADSP_EFAILED.
+		 *
+		 * There is deliberately no "dcodec"/"macro" HW-vote clock:
+		 * ginkgo's ADSP firmware does not implement the LPASS core
+		 * hw-vote command (AFE answers 0x100f4 with "Unknown cmd",
+		 * then the vote times out), and downstream does not use it
+		 * either. All three are devm_clk_get_optional() in the macro
+		 * drivers, so leaving them out is well defined.
 		 */
 		lpass_rx_macro: codec@a440000 {
 			compatible = "qcom,sm6115-lpass-rx-macro";
@@ -1993,11 +2007,10 @@
 			pinctrl-0 = <&rx_swr_active>;
 			pinctrl-names = "default";
 
-			clocks = <&q6afecc LPASS_CLK_ID_RX_CORE_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
-				 <&q6afecc LPASS_CLK_ID_RX_CORE_NPL_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
-				 <&q6afecc LPASS_HW_DCODEC_VOTE LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
+			clocks = <&q6afecc LPASS_CLK_ID_TX_CORE_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
+				 <&q6afecc LPASS_CLK_ID_TX_CORE_NPL_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
 				 <&lpass_va_macro>;
-			clock-names = "mclk", "npl", "dcodec", "fsgen";
+			clock-names = "mclk", "npl", "fsgen";
 
 			#clock-cells = <0>;
 			clock-output-names = "mclk";
@@ -2045,9 +2058,8 @@
 
 			clocks = <&q6afecc LPASS_CLK_ID_TX_CORE_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
 				 <&q6afecc LPASS_CLK_ID_TX_CORE_NPL_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
-				 <&q6afecc LPASS_HW_DCODEC_VOTE LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
 				 <&lpass_va_macro>;
-			clock-names = "mclk", "npl", "dcodec", "fsgen";
+			clock-names = "mclk", "npl", "fsgen";
 
 			#clock-cells = <0>;
 			clock-output-names = "mclk";
@@ -2093,13 +2105,21 @@
 		 * always needed even when no VA capture path is used.
 		 */
 		lpass_va_macro: codec@a4a0000 {
-			compatible = "qcom,sm6115-lpass-va-macro";
+			/*
+			 * Not the sm6115 compatible: that one demands an "npl"
+			 * clock (LPASS_CLK_ID_VA_CORE_2X_MCLK, 0x310), which
+			 * ginkgo's ADSP rejects -- downstream only ever asks for
+			 * the plain VA core clock 0x30b. The sm8250 variant is
+			 * the same bolero generation and wants neither an npl
+			 * clock nor a VA SoundWire master, which matches this
+			 * SoC. Its "macro"/"dcodec" clocks are optional in the
+			 * driver, so mclk alone is enough.
+			 */
+			compatible = "qcom,sm8250-lpass-va-macro";
 			reg = <0x0a4a0000 0x1000>;
 
-			clocks = <&q6afecc LPASS_CLK_ID_VA_CORE_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
-				 <&q6afecc LPASS_HW_DCODEC_VOTE LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
-				 <&q6afecc LPASS_CLK_ID_VA_CORE_2X_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>;
-			clock-names = "mclk", "dcodec", "npl";
+			clocks = <&q6afecc LPASS_CLK_ID_TX_CORE_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>;
+			clock-names = "mclk";
 
 			#clock-cells = <0>;
 			clock-output-names = "fsgen";
