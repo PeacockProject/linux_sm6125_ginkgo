@@ -654,6 +654,21 @@ static int max98927_probe(struct snd_soc_component *component)
 	/* Software Reset */
 	regmap_write(max98927->regmap, MAX98927_R0100_SOFT_RESET,
 		     MAX98927_SOFT_RESET);
+	/* the reset is not instantaneous; writes issued too early are lost */
+	usleep_range(10000, 11000);
+	/*
+	 * The reset returns the hardware to its power-on state, which does not
+	 * match reg_defaults for every register: PCM_MODE_CFG and
+	 * PCM_CLK_SETUP read back 0x00 while the table claims 0x40 and 0x22.
+	 * Those are exactly the values hw_params() later programs, so
+	 * regmap_update_bits() sees "no change" against the stale cache and
+	 * never puts them on the bus. The PCM interface is then left with
+	 * CHANSZ and BSEL at zero, the amplifier never sees a valid frame, and
+	 * it refuses to leave GLOBAL_SHDN -- the part is configured, powered
+	 * and silent. Drop the cache so later read-modify-writes see reality.
+	 */
+	regcache_drop_region(max98927->regmap, MAX98927_R0001_INT_RAW1,
+			     MAX98927_R01FF_REV_ID);
 
 	/* IV default slot configuration */
 	regmap_write(max98927->regmap, MAX98927_R001C_PCM_TX_HIZ_CTRL_A, 0xFF);
