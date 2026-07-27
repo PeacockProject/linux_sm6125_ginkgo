@@ -135,6 +135,59 @@ static const struct reg_default max98927_reg[] = {
 	{MAX98927_R01FF_REV_ID,  0x40},
 };
 
+
+static const struct max98927_regs max98927_regs_default = {
+	.pcm_mode_cfg		= MAX98927_R0020_PCM_MODE_CFG,
+	.pcm_master_mode	= MAX98927_R0021_PCM_MASTER_MODE,
+	.pcm_clk_setup		= MAX98927_R0022_PCM_CLK_SETUP,
+	.pcm_sr_setup1		= MAX98927_R0023_PCM_SR_SETUP1,
+	.pcm_sr_setup2		= MAX98927_R0024_PCM_SR_SETUP2,
+	.monomix_a		= MAX98927_R0025_PCM_TO_SPK_MONOMIX_A,
+	.monomix_b		= MAX98927_R0026_PCM_TO_SPK_MONOMIX_B,
+	.dre_ctrl		= MAX98927_R0039_DRE_CTRL,
+	.amp_en			= MAX98927_R003A_AMP_EN,
+	.spk_src_sel		= MAX98927_R003B_SPK_SRC_SEL,
+	.spk_gain		= MAX98927_R003C_SPK_GAIN,
+	.meas_en		= MAX98927_R003E_MEAS_EN,
+	.meas_dsp_cfg		= MAX98927_R003F_MEAS_DSP_CFG,
+	.boost_ctrl0		= MAX98927_R0040_BOOST_CTRL0,
+	.boost_ctrl1		= MAX98927_R0042_BOOST_CTRL1,
+	.meas_adc_cfg		= MAX98927_R0043_MEAS_ADC_CFG,
+	.meas_adc_base_msb	= MAX98927_R0044_MEAS_ADC_BASE_MSB,
+	.meas_adc_base_lsb	= MAX98927_R0045_MEAS_ADC_BASE_LSB,
+	.global_shdn		= MAX98927_R00FF_GLOBAL_SHDN,
+	.rev_id			= MAX98927_R01FF_REV_ID,
+	.max_register		= MAX98927_R01FF_REV_ID,
+	.has_soft_reset		= true,
+	.needs_enable_key	= false,
+};
+
+static const struct max98927_regs max98937_regs = {
+	.pcm_mode_cfg		= 0x0023,
+	.pcm_master_mode	= 0x0024,
+	.pcm_clk_setup		= 0x0025,
+	.pcm_sr_setup1		= 0x0026,
+	.pcm_sr_setup2		= 0x0027,
+	.monomix_a		= 0x0028,
+	.monomix_b		= 0x0029,
+	.dre_ctrl		= 0x0038,
+	.amp_en			= 0x0039,
+	.spk_src_sel		= 0x003A,
+	.spk_gain		= 0x003B,
+	.meas_en		= 0x003D,
+	.meas_dsp_cfg		= 0x003E,
+	.boost_ctrl0		= 0x003F,
+	.boost_ctrl1		= 0x0041,
+	.meas_adc_cfg		= 0x0042,
+	.meas_adc_base_msb	= 0x0043,
+	.meas_adc_base_lsb	= 0x0044,
+	.global_shdn		= MAX98937_R0500_GLOBAL_SHDN,
+	.rev_id			= MAX98937_R0600_REV_ID,
+	.max_register		= MAX98937_R0600_REV_ID,
+	.has_soft_reset		= false,
+	.needs_enable_key	= true,
+};
+
 static int max98927_dai_set_fmt(struct snd_soc_dai *codec_dai, unsigned int fmt)
 {
 	struct snd_soc_component *component = codec_dai->component;
@@ -160,7 +213,7 @@ static int max98927_dai_set_fmt(struct snd_soc_dai *codec_dai, unsigned int fmt)
 		return -EINVAL;
 	}
 
-	regmap_update_bits(max98927->regmap, MAX98927_R0021_PCM_MASTER_MODE,
+	regmap_update_bits(max98927->regmap, max98927->regs->pcm_master_mode,
 			   MAX98927_PCM_MASTER_MODE_MASK, mode);
 
 	switch (fmt & SND_SOC_DAIFMT_INV_MASK) {
@@ -174,7 +227,7 @@ static int max98927_dai_set_fmt(struct snd_soc_dai *codec_dai, unsigned int fmt)
 		return -EINVAL;
 	}
 
-	regmap_update_bits(max98927->regmap, MAX98927_R0020_PCM_MODE_CFG,
+	regmap_update_bits(max98927->regmap, max98927->regs->pcm_mode_cfg,
 			   MAX98927_PCM_MODE_CFG_PCM_BCLKEDGE, invert);
 
 	/* interface format */
@@ -206,11 +259,11 @@ static int max98927_dai_set_fmt(struct snd_soc_dai *codec_dai, unsigned int fmt)
 				   MAX98927_PCM_RX_CH0_EN | MAX98927_PCM_RX_CH1_EN);
 
 		regmap_update_bits(max98927->regmap,
-				   MAX98927_R0020_PCM_MODE_CFG,
+				   max98927->regs->pcm_mode_cfg,
 				   MAX98927_PCM_MODE_CFG_FORMAT_MASK,
 				   format << MAX98927_PCM_MODE_CFG_FORMAT_SHIFT);
 
-		regmap_update_bits(max98927->regmap, MAX98927_R003B_SPK_SRC_SEL,
+		regmap_update_bits(max98927->regmap, max98927->regs->spk_src_sel,
 				   MAX98927_SPK_SRC_MASK, 0);
 
 		regmap_update_bits(max98927->regmap, MAX98927_R0035_PDM_RX_CTRL,
@@ -220,7 +273,7 @@ static int max98927_dai_set_fmt(struct snd_soc_dai *codec_dai, unsigned int fmt)
 		regmap_update_bits(max98927->regmap, MAX98927_R0035_PDM_RX_CTRL,
 				   MAX98927_PDM_RX_EN_MASK, 1);
 
-		regmap_update_bits(max98927->regmap, MAX98927_R003B_SPK_SRC_SEL,
+		regmap_update_bits(max98927->regmap, max98927->regs->spk_src_sel,
 				   MAX98927_SPK_SRC_MASK, 3);
 
 		regmap_update_bits(max98927->regmap, MAX98927_R0018_PCM_RX_EN_A,
@@ -272,7 +325,7 @@ static int max98927_set_clock(struct max98927_priv *max98927,
 			return -EINVAL;
 		}
 		regmap_update_bits(max98927->regmap,
-				   MAX98927_R0021_PCM_MASTER_MODE,
+				   max98927->regs->pcm_master_mode,
 				   MAX98927_PCM_MASTER_MODE_MCLK_MASK,
 				   i << MAX98927_PCM_MASTER_MODE_MCLK_RATE_SHIFT);
 	}
@@ -287,7 +340,7 @@ static int max98927_set_clock(struct max98927_priv *max98927,
 		}
 
 		regmap_update_bits(max98927->regmap,
-				   MAX98927_R0022_PCM_CLK_SETUP,
+				   max98927->regs->pcm_clk_setup,
 				   MAX98927_PCM_CLK_SETUP_BSEL_MASK, value);
 	}
 	return 0;
@@ -321,7 +374,7 @@ static int max98927_dai_hw_params(struct snd_pcm_substream *substream,
 
 	max98927->ch_size = snd_pcm_format_width(params_format(params));
 
-	regmap_update_bits(max98927->regmap, MAX98927_R0020_PCM_MODE_CFG,
+	regmap_update_bits(max98927->regmap, max98927->regs->pcm_mode_cfg,
 			   MAX98927_PCM_MODE_CFG_CHANSZ_MASK, chan_sz);
 
 	dev_dbg(component->dev, "format supported %d",
@@ -362,9 +415,9 @@ static int max98927_dai_hw_params(struct snd_pcm_substream *substream,
 		goto err;
 	}
 	/* set DAI_SR to correct LRCLK frequency */
-	regmap_update_bits(max98927->regmap, MAX98927_R0023_PCM_SR_SETUP1,
+	regmap_update_bits(max98927->regmap, max98927->regs->pcm_sr_setup1,
 			   MAX98927_PCM_SR_SET1_SR_MASK, sampling_rate);
-	regmap_update_bits(max98927->regmap, MAX98927_R0024_PCM_SR_SETUP2,
+	regmap_update_bits(max98927->regmap, max98927->regs->pcm_sr_setup2,
 			   MAX98927_PCM_SR_SET2_SR_MASK,
 			   sampling_rate << MAX98927_PCM_SR_SET2_SR_SHIFT);
 
@@ -372,12 +425,12 @@ static int max98927_dai_hw_params(struct snd_pcm_substream *substream,
 	if (max98927->interleave_mode &&
 	    sampling_rate > MAX98927_PCM_SR_SET1_SR_16000)
 		regmap_update_bits(max98927->regmap,
-				   MAX98927_R0024_PCM_SR_SETUP2,
+				   max98927->regs->pcm_sr_setup2,
 				   MAX98927_PCM_SR_SET2_IVADC_SR_MASK,
 				   sampling_rate - 3);
 	else
 		regmap_update_bits(max98927->regmap,
-				   MAX98927_R0024_PCM_SR_SETUP2,
+				   max98927->regs->pcm_sr_setup2,
 				   MAX98927_PCM_SR_SET2_IVADC_SR_MASK,
 				   sampling_rate);
 	return max98927_set_clock(max98927, params);
@@ -404,7 +457,7 @@ static int max98927_dai_tdm_slot(struct snd_soc_dai *dai,
 		return -EINVAL;
 	}
 
-	regmap_update_bits(max98927->regmap, MAX98927_R0022_PCM_CLK_SETUP,
+	regmap_update_bits(max98927->regmap, max98927->regs->pcm_clk_setup,
 			   MAX98927_PCM_CLK_SETUP_BSEL_MASK, bsel);
 
 	/* Channel size configuration */
@@ -424,7 +477,7 @@ static int max98927_dai_tdm_slot(struct snd_soc_dai *dai,
 		return -EINVAL;
 	}
 
-	regmap_update_bits(max98927->regmap, MAX98927_R0020_PCM_MODE_CFG,
+	regmap_update_bits(max98927->regmap, max98927->regs->pcm_mode_cfg,
 			   MAX98927_PCM_MODE_CFG_CHANSZ_MASK, chan_sz);
 
 	/* Rx slot configuration */
@@ -481,15 +534,27 @@ static int max98927_dac_event(struct snd_soc_dapm_widget *w,
 		max98927->tdm_mode = false;
 		break;
 	case SND_SOC_DAPM_POST_PMU:
-		regmap_update_bits(max98927->regmap, MAX98927_R003A_AMP_EN,
+		regmap_update_bits(max98927->regmap, max98927->regs->amp_en,
 				   MAX98927_AMP_EN_MASK, 1);
-		regmap_update_bits(max98927->regmap, MAX98927_R00FF_GLOBAL_SHDN,
+		regmap_update_bits(max98927->regmap, max98927->regs->global_shdn,
 				   MAX98927_GLOBAL_EN_MASK, 1);
+		/*
+		 * The vendor driver replays this on every unmute, immediately
+		 * after the global enable, and the part stays silent without
+		 * it. 0x0600 is the same register the ID is read from, so this
+		 * looks like a two-value key unlocking the trim at 0x030D; the
+		 * meaning is undocumented, the requirement is not.
+		 */
+		if (max98927->regs->needs_enable_key) {
+			regmap_write(max98927->regmap, MAX98937_R0600_REV_ID, 0x54);
+			regmap_write(max98927->regmap, MAX98937_R0600_REV_ID, 0x4D);
+			regmap_write(max98927->regmap, MAX98937_R030D_TRIM, 0x40);
+		}
 		break;
 	case SND_SOC_DAPM_POST_PMD:
-		regmap_update_bits(max98927->regmap, MAX98927_R00FF_GLOBAL_SHDN,
+		regmap_update_bits(max98927->regmap, max98927->regs->global_shdn,
 				   MAX98927_GLOBAL_EN_MASK, 0);
-		regmap_update_bits(max98927->regmap, MAX98927_R003A_AMP_EN,
+		regmap_update_bits(max98927->regmap, max98927->regs->amp_en,
 				   MAX98927_AMP_EN_MASK, 0);
 		break;
 	default:
@@ -523,6 +588,24 @@ static const struct snd_soc_dapm_widget max98927_dapm_widgets[] = {
 			     MAX98927_R003E_MEAS_EN, 0, 0),
 	SND_SOC_DAPM_AIF_OUT("Current Sense", "HiFi Capture",  0,
 			     MAX98927_R003E_MEAS_EN, 1, 0),
+	SND_SOC_DAPM_SWITCH("VI Sense", SND_SOC_NOPM, 0, 0,
+			    &max98927_vi_control),
+	SND_SOC_DAPM_SIGGEN("VMON"),
+	SND_SOC_DAPM_SIGGEN("IMON"),
+};
+
+/* AMP_EN lives at a different address here; dac_event does the enabling. */
+static const struct snd_soc_dapm_widget max98937_dapm_widgets[] = {
+	SND_SOC_DAPM_DAC_E("Amp Enable", "HiFi Playback", SND_SOC_NOPM,
+			   0, 0, max98927_dac_event,
+			   SND_SOC_DAPM_POST_PMU | SND_SOC_DAPM_POST_PMD),
+	SND_SOC_DAPM_MUX("DAI Sel Mux", SND_SOC_NOPM, 0, 0,
+			 &max98927_dai_controls),
+	SND_SOC_DAPM_OUTPUT("BE_OUT"),
+	SND_SOC_DAPM_AIF_OUT("Voltage Sense", "HiFi Capture",  0,
+			     0x003D, 0, 0),
+	SND_SOC_DAPM_AIF_OUT("Current Sense", "HiFi Capture",  0,
+			     0x003D, 1, 0),
 	SND_SOC_DAPM_SWITCH("VI Sense", SND_SOC_NOPM, 0, 0,
 			    &max98927_vi_control),
 	SND_SOC_DAPM_SIGGEN("VMON"),
@@ -611,6 +694,27 @@ static const struct snd_kcontrol_new max98927_snd_controls[] = {
 	SOC_ENUM("Current Limit", max98927_current_limit),
 };
 
+/*
+ * Same controls against the second-source part's addresses. Only the moving
+ * registers differ; SOC_SINGLE() takes a literal, so the array is duplicated
+ * rather than patched at runtime.
+ */
+static const struct snd_kcontrol_new max98937_snd_controls[] = {
+	SOC_SINGLE_TLV("Speaker Volume", 0x003B, 0, 6, 0,
+		       max98927_spk_tlv),
+	SOC_SINGLE_TLV("Digital Volume", MAX98927_R0036_AMP_VOL_CTRL,
+		       0, (1 << MAX98927_AMP_VOL_WIDTH) - 1, 0,
+		       max98927_digital_tlv),
+	SOC_SINGLE("Amp DSP Switch", MAX98927_R0052_BROWNOUT_EN,
+		   MAX98927_BROWNOUT_DSP_SHIFT, 1, 0),
+	SOC_SINGLE("Ramp Switch", MAX98927_R0037_AMP_DSP_CFG,
+		   MAX98927_AMP_DSP_CFG_RMP_SHIFT, 1, 0),
+	SOC_SINGLE("DRE Switch", 0x0038, MAX98927_DRE_EN_SHIFT, 1, 0),
+	SOC_SINGLE("Volume Location Switch", MAX98927_R0036_AMP_VOL_CTRL,
+		   MAX98927_AMP_VOL_SEL_SHIFT, 1, 0),
+};
+
+
 static const struct snd_soc_dapm_route max98927_audio_map[] = {
 	/* Plabyack */
 	{"DAI Sel Mux", "Left", "Amp Enable"},
@@ -652,8 +756,9 @@ static int max98927_probe(struct snd_soc_component *component)
 	max98927->component = component;
 
 	/* Software Reset */
-	regmap_write(max98927->regmap, MAX98927_R0100_SOFT_RESET,
-		     MAX98927_SOFT_RESET);
+	if (max98927->regs->has_soft_reset)
+		regmap_write(max98927->regmap, MAX98927_R0100_SOFT_RESET,
+			     MAX98927_SOFT_RESET);
 	/* the reset is not instantaneous; writes issued too early are lost */
 	usleep_range(10000, 11000);
 	/*
@@ -673,24 +778,24 @@ static int max98927_probe(struct snd_soc_component *component)
 	/* IV default slot configuration */
 	regmap_write(max98927->regmap, MAX98927_R001C_PCM_TX_HIZ_CTRL_A, 0xFF);
 	regmap_write(max98927->regmap, MAX98927_R001D_PCM_TX_HIZ_CTRL_B, 0xFF);
-	regmap_write(max98927->regmap, MAX98927_R0025_PCM_TO_SPK_MONOMIX_A,
+	regmap_write(max98927->regmap, max98927->regs->monomix_a,
 		     0x80);
-	regmap_write(max98927->regmap, MAX98927_R0026_PCM_TO_SPK_MONOMIX_B,
+	regmap_write(max98927->regmap, max98927->regs->monomix_b,
 		     0x1);
 	/* Set inital volume (+13dB) */
 	regmap_write(max98927->regmap, MAX98927_R0036_AMP_VOL_CTRL, 0x38);
-	regmap_write(max98927->regmap, MAX98927_R003C_SPK_GAIN, 0x05);
+	regmap_write(max98927->regmap, max98927->regs->spk_gain, 0x05);
 	/* Enable DC blocker */
 	regmap_write(max98927->regmap, MAX98927_R0037_AMP_DSP_CFG, 0x03);
 	/* Enable IMON VMON DC blocker */
-	regmap_write(max98927->regmap, MAX98927_R003F_MEAS_DSP_CFG, 0xF7);
+	regmap_write(max98927->regmap, max98927->regs->meas_dsp_cfg, 0xF7);
 	/* Boost Output Voltage & Current limit */
-	regmap_write(max98927->regmap, MAX98927_R0040_BOOST_CTRL0, 0x1C);
-	regmap_write(max98927->regmap, MAX98927_R0042_BOOST_CTRL1, 0x3E);
+	regmap_write(max98927->regmap, max98927->regs->boost_ctrl0, 0x1C);
+	regmap_write(max98927->regmap, max98927->regs->boost_ctrl1, 0x3E);
 	/* Measurement ADC config */
-	regmap_write(max98927->regmap, MAX98927_R0043_MEAS_ADC_CFG, 0x04);
-	regmap_write(max98927->regmap, MAX98927_R0044_MEAS_ADC_BASE_MSB, 0x00);
-	regmap_write(max98927->regmap, MAX98927_R0045_MEAS_ADC_BASE_LSB, 0x24);
+	regmap_write(max98927->regmap, max98927->regs->meas_adc_cfg, 0x04);
+	regmap_write(max98927->regmap, max98927->regs->meas_adc_base_msb, 0x00);
+	regmap_write(max98927->regmap, max98927->regs->meas_adc_base_lsb, 0x24);
 	/* Brownout Level */
 	regmap_write(max98927->regmap, MAX98927_R007F_BROWNOUT_LVL4_AMP1_CTRL1,
 		     0x06);
@@ -782,6 +887,19 @@ static const struct snd_soc_component_driver soc_component_dev_max98927 = {
 	.endianness		= 1,
 };
 
+static const struct snd_soc_component_driver soc_component_dev_max98937 = {
+	.probe			= max98927_probe,
+	.controls		= max98937_snd_controls,
+	.num_controls		= ARRAY_SIZE(max98937_snd_controls),
+	.dapm_widgets		= max98937_dapm_widgets,
+	.num_dapm_widgets	= ARRAY_SIZE(max98937_dapm_widgets),
+	.dapm_routes		= max98927_audio_map,
+	.num_dapm_routes	= ARRAY_SIZE(max98927_audio_map),
+	.idle_bias_on		= 1,
+	.use_pmdown_time	= 1,
+	.endianness		= 1,
+};
+
 static const struct regmap_config max98927_regmap = {
 	.reg_bits         = 16,
 	.val_bits         = 8,
@@ -834,9 +952,31 @@ static int max98927_i2c_probe(struct i2c_client *i2c)
 				max98927->interleave_mode = true;
 	}
 
+	max98927->regs = i2c_get_match_data(i2c);
+	if (!max98927->regs)
+		max98927->regs = &max98927_regs_default;
+
 	/* regmap initialization */
-	max98927->regmap
-		= devm_regmap_init_i2c(i2c, &max98927_regmap);
+	if (max98927->regs->max_register == max98927_regmap.max_register) {
+		max98927->regmap
+			= devm_regmap_init_i2c(i2c, &max98927_regmap);
+	} else {
+		/*
+		 * The second-source part has a different address space and its
+		 * power-on values do not match max98927_reg[], so a cache
+		 * seeded from that table would report defaults as already
+		 * written and skip the bus. Run it uncached.
+		 */
+		struct regmap_config cfg = max98927_regmap;
+
+		cfg.max_register = max98927->regs->max_register;
+		cfg.reg_defaults = NULL;
+		cfg.num_reg_defaults = 0;
+		cfg.readable_reg = NULL;
+		cfg.volatile_reg = NULL;
+		cfg.cache_type = REGCACHE_NONE;
+		max98927->regmap = devm_regmap_init_i2c(i2c, &cfg);
+	}
 	if (IS_ERR(max98927->regmap)) {
 		ret = PTR_ERR(max98927->regmap);
 		dev_err(&i2c->dev,
@@ -858,10 +998,10 @@ static int max98927_i2c_probe(struct i2c_client *i2c)
 	}
 
 	/* Check Revision ID */
-	ret = regmap_read(max98927->regmap, MAX98927_R01FF_REV_ID, &reg);
+	ret = regmap_read(max98927->regmap, max98927->regs->rev_id, &reg);
 	if (ret < 0) {
 		dev_err(&i2c->dev,
-			"Failed to read: 0x%02X\n", MAX98927_R01FF_REV_ID);
+			"Failed to read: 0x%02X\n", max98927->regs->rev_id);
 		return ret;
 	}
 	dev_info(&i2c->dev, "MAX98927 revisionID: 0x%02X\n", reg);
@@ -871,7 +1011,9 @@ static int max98927_i2c_probe(struct i2c_client *i2c)
 
 	/* codec registeration */
 	ret = devm_snd_soc_register_component(&i2c->dev,
-		&soc_component_dev_max98927,
+		max98927->regs->needs_enable_key ?
+			&soc_component_dev_max98937 :
+			&soc_component_dev_max98927,
 		max98927_dai, ARRAY_SIZE(max98927_dai));
 	if (ret < 0)
 		dev_err(&i2c->dev, "Failed to register component: %d\n", ret);
@@ -888,7 +1030,8 @@ static void max98927_i2c_remove(struct i2c_client *i2c)
 }
 
 static const struct i2c_device_id max98927_i2c_id[] = {
-	{ .name = "max98927" },
+	{ .name = "max98927", .driver_data = (kernel_ulong_t)&max98927_regs_default },
+	{ .name = "max98937", .driver_data = (kernel_ulong_t)&max98937_regs },
 	{ }
 };
 
@@ -896,7 +1039,8 @@ MODULE_DEVICE_TABLE(i2c, max98927_i2c_id);
 
 #if defined(CONFIG_OF)
 static const struct of_device_id max98927_of_match[] = {
-	{ .compatible = "maxim,max98927", },
+	{ .compatible = "maxim,max98927", .data = &max98927_regs_default },
+	{ .compatible = "maxim,max98937", .data = &max98937_regs },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, max98927_of_match);

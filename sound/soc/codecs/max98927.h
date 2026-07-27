@@ -251,10 +251,51 @@
 /* MAX98927_R00FF_GLOBAL_SHDN */
 #define MAX98927_GLOBAL_EN_MASK (0x1 << 0)
 
+
+/*
+ * Second source: the part fitted on some designs (Xiaomi ginkgo) is not a
+ * MAX98927. The vendor driver identifies it by reading 0x0600 rather than
+ * 0x01FF and calls it a MAX98937. Bit layouts and masks are identical, but the
+ * addresses move in two directions: the PCM block is three higher (the part
+ * has three extra registers at 0x20..0x22) and the analog/boost block is one
+ * lower. Registers below 0x20 are unchanged.
+ */
+struct max98927_regs {
+	unsigned int pcm_mode_cfg;
+	unsigned int pcm_master_mode;
+	unsigned int pcm_clk_setup;
+	unsigned int pcm_sr_setup1;
+	unsigned int pcm_sr_setup2;
+	unsigned int monomix_a;
+	unsigned int monomix_b;
+	unsigned int dre_ctrl;
+	unsigned int amp_en;
+	unsigned int spk_src_sel;
+	unsigned int spk_gain;
+	unsigned int meas_en;
+	unsigned int meas_dsp_cfg;
+	unsigned int boost_ctrl0;
+	unsigned int boost_ctrl1;
+	unsigned int meas_adc_cfg;
+	unsigned int meas_adc_base_msb;
+	unsigned int meas_adc_base_lsb;
+	unsigned int global_shdn;
+	unsigned int rev_id;
+	unsigned int max_register;
+	bool has_soft_reset;
+	/* replayed after the global enable on the second-source part */
+	bool needs_enable_key;
+};
+
+#define MAX98937_R0500_GLOBAL_SHDN	0x0500
+#define MAX98937_R0600_REV_ID		0x0600
+#define MAX98937_R030D_TRIM		0x030D
+
 struct max98927_priv {
 	struct regmap *regmap;
 	struct snd_soc_component *component;
 	struct max98927_pdata *pdata;
+	const struct max98927_regs *regs;
 	struct gpio_desc *reset_gpio; 
 	unsigned int spk_gain;
 	unsigned int sysclk;

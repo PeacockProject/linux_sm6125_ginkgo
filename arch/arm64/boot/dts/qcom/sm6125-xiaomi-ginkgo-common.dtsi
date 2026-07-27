@@ -558,7 +558,12 @@
 	status = "okay";
 
 	speaker_amp: audio-codec@3a {
-		compatible = "maxim,max98927";
+		/*
+		 * Not a MAX98927 despite the schematic: the vendor driver
+		 * identifies this part by reading 0x0600 rather than 0x01FF
+		 * and calls it a MAX98937. Different register addresses.
+		 */
+		compatible = "maxim,max98937";
 		reg = <0x3a>;
 
 		/*
