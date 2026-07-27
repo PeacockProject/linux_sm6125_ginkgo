@@ -225,6 +225,14 @@
 		model = "Xiaomi-Redmi-Note-8-WCD9375";
 
 		/*
+		 * Primary MI2S carries the loudspeaker path to the MAX98927.
+		 * The machine driver is the only consumer of these pins, so the
+		 * mux lives on the card and is applied for the life of it.
+		 */
+		pinctrl-0 = <&pri_mi2s_active>;
+		pinctrl-names = "default";
+
+		/*
 		 * The TX macro on this LPASS revision exposes "TX SWR_INPUTn"
 		 * widgets, not the "TX SWR_ADCn" of the older sc7280/sm8250
 		 * variants -- naming a widget that does not exist makes
@@ -291,6 +299,30 @@
 
 			codec {
 				sound-dai = <&wcd9375 1>, <&swr2 0>, <&lpass_tx_macro 0>;
+			};
+		};
+
+		/*
+		 * The loudspeaker. Unlike the headphone path (which goes out
+		 * over SoundWire through the WCD9375) the speaker is an
+		 * external MAX98927 smart amplifier hanging off primary MI2S,
+		 * controlled over i2c. Downstream wires it exactly this way:
+		 * "qcom,pri-mi2s-gpios" on the sound node and max98927@3a on
+		 * qupv3_se1_i2c.
+		 */
+		speaker-dai-link {
+			link-name = "Speaker Playback";
+
+			cpu {
+				sound-dai = <&q6afedai PRIMARY_MI2S_RX>;
+			};
+
+			platform {
+				sound-dai = <&q6routing>;
+			};
+
+			codec {
+				sound-dai = <&speaker_amp>;
 			};
 		};
 	};
@@ -518,6 +550,32 @@
 	};
 };
 
+/*
+ * QUP0 SE1 (downstream qupv3_se1_i2c, i2c@4a84000). Carries the loudspeaker
+ * amplifier only.
+ */
+&i2c1 {
+	status = "okay";
+
+	speaker_amp: audio-codec@3a {
+		compatible = "maxim,max98927";
+		reg = <0x3a>;
+
+		/*
+		 * Downstream trinket-audio-overlay.dtsi:
+		 * maxim,98927-reset-gpio = <&tlmm 27 0>. The pin is the amp's
+		 * active-low RESET input: the driver requests it asserted and
+		 * releases it before the first register read.
+		 */
+		reset-gpios = <&tlmm 27 GPIO_ACTIVE_LOW>;
+
+		pinctrl-0 = <&spk_amp_reset_n>;
+		pinctrl-names = "default";
+
+		#sound-dai-cells = <0>;
+	};
+};
+
 &spi2 {
 	status = "okay";
 
@@ -631,6 +689,45 @@
 		drive-strength = <16>;
 		bias-disable;
 	};
+
+	/*
+	 * Primary MI2S to the MAX98927 speaker amp. Values are downstream's
+	 * pri_i2s_*_active. Only the bit clock, word select and SD1 (the
+	 * playback data line the SoC drives) are muxed; SD0 (gpio115) is the
+	 * amp's V/I-sense return, which is not used.
+	 */
+	pri_mi2s_active: pri-mi2s-active-state {
+		sck-pins {
+			pins = "gpio113";
+			function = "pri_mi2s";
+			drive-strength = <8>;
+			bias-disable;
+			output-high;
+		};
+
+		ws-pins {
+			pins = "gpio114";
+			function = "pri_mi2s_ws";
+			drive-strength = <8>;
+			bias-disable;
+			output-high;
+		};
+
+		data1-pins {
+			pins = "gpio116";
+			function = "pri_mi2s";
+			drive-strength = <8>;
+			bias-disable;
+			output-high;
+		};
+	};
+
+	spk_amp_reset_n: spk-amp-reset-n-state {
+		pins = "gpio27";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
 };
 
 /*
@@ -649,6 +746,18 @@
 
 &lpass_va_macro {
 	status = "okay";
+};
+
+/*
+ * Primary MI2S is the back-end for the MAX98927 loudspeaker amp. Downstream's
+ * pri_i2s_data0 (gpio115) is an input (the amp's V/I sense) and pri_i2s_data1
+ * (gpio116) an output, so playback rides SD1.
+ */
+&q6afedai {
+	dai@16 {
+		reg = <PRIMARY_MI2S_RX>;
+		qcom,sd-lines = <1>;
+	};
 };
 
 &swr1 {
