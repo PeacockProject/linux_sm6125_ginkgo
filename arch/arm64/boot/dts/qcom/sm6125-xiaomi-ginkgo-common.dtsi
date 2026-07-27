@@ -567,6 +567,11 @@
 		 * active-low RESET input: the driver requests it asserted and
 		 * releases it before the first register read.
 		 */
+		/*
+		 * gpio27 really is the amplifier reset and the bootloader leaves
+		 * it asserted: without this property the part NAKs every i2c
+		 * transfer. Active low, so releasing it drives the pad high.
+		 */
 		reset-gpios = <&tlmm 27 GPIO_ACTIVE_LOW>;
 
 		pinctrl-0 = <&spk_amp_reset_n>;
@@ -697,17 +702,35 @@
 	 * amp's V/I-sense return, which is not used.
 	 */
 	pri_mi2s_active: pri-mi2s-active-state {
+		/*
+		 * Matches downstream's pri_i2s_*_active. Note only the data-out
+		 * line carries output-high: forcing the GPIO output enable on
+		 * the clock and word-select pins fights the LPAIF block that is
+		 * meant to drive them, and leaves the pads static.
+		 */
 		sck-pins {
 			pins = "gpio113";
 			function = "pri_mi2s";
 			drive-strength = <8>;
 			bias-disable;
-			output-high;
 		};
 
 		ws-pins {
 			pins = "gpio114";
 			function = "pri_mi2s_ws";
+			drive-strength = <8>;
+			bias-disable;
+		};
+
+		/*
+		 * Per the ginkgo schematic the MAX98927's DIN is wired to
+		 * AUDIO_MI2S_D0 (gpio115) and its DOUT -- the V/I sense return
+		 * -- to AUDIO_MI2S_D1 (gpio116). So D0 carries playback out of
+		 * the SoC and D1 is an input.
+		 */
+		data0-pins {
+			pins = "gpio115";
+			function = "pri_mi2s";
 			drive-strength = <8>;
 			bias-disable;
 			output-high;
@@ -718,7 +741,7 @@
 			function = "pri_mi2s";
 			drive-strength = <8>;
 			bias-disable;
-			output-high;
+			input-enable;
 		};
 	};
 
@@ -756,7 +779,7 @@
 &q6afedai {
 	dai@16 {
 		reg = <PRIMARY_MI2S_RX>;
-		qcom,sd-lines = <1>;
+		qcom,sd-lines = <0>;
 	};
 };
 
@@ -863,3 +886,4 @@
 	vdd-3.3-ch1-supply = <&vreg_pmu_ch1>;
 	status = "okay";
 };
+
