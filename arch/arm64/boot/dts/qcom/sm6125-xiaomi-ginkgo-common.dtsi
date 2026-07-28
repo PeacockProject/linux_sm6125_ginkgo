@@ -838,6 +838,32 @@
 	status = "okay";
 };
 
+/*
+ * WCN3990 Bluetooth. Same combo chip as the WLAN side, on QUP SE9 (gpio10-13,
+ * four-wire with flow control) -- downstream enables exactly this SE as
+ * qupv3_se9_4uart. The rails are the same four the WLAN half uses, taken from
+ * the wcn3990-pmu outputs; vddio-supply is also what makes the power sequencer
+ * match this device as its "bluetooth" target.
+ */
+/* uart9 lives on QUP wrapper 1, which is disabled by default. */
+&qupv3_id_1 {
+	status = "okay";
+};
+
+&uart9 {
+	status = "okay";
+
+	bluetooth {
+		compatible = "qcom,wcn3990-bt";
+
+		vddio-supply = <&vreg_pmu_io>;
+		vddxo-supply = <&vreg_pmu_xo>;
+		vddrf-supply = <&vreg_pmu_rf>;
+		vddch0-supply = <&vreg_pmu_ch0>;
+		max-speed = <3200000>;
+	};
+};
+
 &usb3 {
 	status = "okay";
 };
