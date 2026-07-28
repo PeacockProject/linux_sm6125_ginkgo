@@ -139,6 +139,23 @@ void ath10k_thermal_set_throttling(struct ath10k *ar)
 	if (ar->state != ATH10K_STATE_ON)
 		return;
 
+	/*
+	 * Sending this with nothing to throttle is not harmless. WCN3990
+	 * firmware handles PDEV_SET_QUIET_MODE (0x400a) by walking every pdev
+	 * and dereferencing pdev->wal_handle->0x8c->[0], the per-pdev active
+	 * BSS context -- without a NULL check, unlike the ~25 other sites in
+	 * that firmware which do check it. ath10k_start() calls us before
+	 * mac80211 adds any interface, so no BSS exists yet and the modem
+	 * takes a fatal NULL dereference at PC 0xb0006504, killing the whole
+	 * modem with it. ath10k also sends pdev_id = 0 (WMI_PDEV_ID_SOC, "all
+	 * pdevs") because the field was a reserved vdev_id in older firmware.
+	 *
+	 * With throttle_state 0 the command is a no-op by construction
+	 * (duration 0, enabled 0), so simply do not send it.
+	 */
+	if (!ar->thermal.throttle_state)
+		return;
+
 	period = ar->thermal.quiet_period;
 	duration = (period * ar->thermal.throttle_state) / 100;
 	enabled = duration ? 1 : 0;
