@@ -52,6 +52,9 @@ int qca_read_soc_version(struct hci_dev *hdev, struct qca_btsoc_version *ver,
 		goto out;
 	}
 
+	print_hex_dump(KERN_WARNING, "DBG qca-ver: ", DUMP_PREFIX_OFFSET,
+		       16, 1, skb->data, min_t(int, skb->len, 32), false);
+
 	edl = (struct edl_event_hdr *)(skb->data);
 
 	if (edl->cresp != EDL_CMD_REQ_RES_EVT ||

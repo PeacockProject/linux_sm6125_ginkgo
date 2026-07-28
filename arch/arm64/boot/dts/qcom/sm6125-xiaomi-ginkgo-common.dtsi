@@ -854,13 +854,31 @@
 	status = "okay";
 
 	bluetooth {
-		compatible = "qcom,wcn3990-bt";
+		/*
+		 * WCN3950, not WCN3990: the chip reports ROM version 0x0102 and the
+		 * device ships qca/cmbtfw12.tlv + cmnv12.bin -- the "cm" stem, which
+		 * btqca selects for QCA_WCN3950. Asking as wcn3990 requests
+		 * crbtfw12.tlv, which exists nowhere on the phone; feeding it the 2.1
+		 * "cr" patch instead got the transfer accepted but every segment
+		 * rejected (TLV result 0x10/0x11).
+		 */
+		compatible = "qcom,wcn3950-bt";
 
 		vddio-supply = <&vreg_pmu_io>;
 		vddxo-supply = <&vreg_pmu_xo>;
 		vddrf-supply = <&vreg_pmu_rf>;
 		vddch0-supply = <&vreg_pmu_ch0>;
 		max-speed = <3200000>;
+
+		/*
+		 * Without a valid BD address the core marks the controller
+		 * HCI_UNCONFIGURED and HCIDEVUP returns -EOPNOTSUPP. This phone's
+		 * /persist/bluetooth is empty, so the factory address is not
+		 * recoverable from there -- placeholder until we find where stock
+		 * keeps it. Byte order is little-endian, i.e. reversed from the
+		 * displayed address (02:00:00:00:00:01).
+		 */
+		local-bd-address = [ 01 00 00 00 00 02 ];
 	};
 };
 

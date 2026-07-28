@@ -1435,6 +1435,14 @@ static int qca_send_power_pulse(struct hci_uart *hu, bool on)
 	return 0;
 }
 
+/*
+ * Diagnostic: override the operating UART speed that DT's max-speed selects,
+ * so it can be swept from the kernel cmdline without a DT rebuild.
+ */
+static uint qca_oper_speed_override;
+module_param_named(oper_speed, qca_oper_speed_override, uint, 0644);
+MODULE_PARM_DESC(oper_speed, "Override the BT operating UART speed (0 = use DT max-speed)");
+
 static unsigned int qca_get_speed(struct hci_uart *hu,
 				  enum qca_speed_type speed_type)
 {
@@ -1446,7 +1454,9 @@ static unsigned int qca_get_speed(struct hci_uart *hu,
 		else if (hu->proto->init_speed)
 			speed = hu->proto->init_speed;
 	} else {
-		if (hu->oper_speed)
+		if (qca_oper_speed_override)
+			speed = qca_oper_speed_override;
+		else if (hu->oper_speed)
 			speed = hu->oper_speed;
 		else if (hu->proto->oper_speed)
 			speed = hu->proto->oper_speed;
