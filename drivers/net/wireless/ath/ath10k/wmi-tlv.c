@@ -13,6 +13,104 @@
 #include "wmi-ops.h"
 #include "wmi-tlv.h"
 #include "p2p.h"
+
+static uint ath10k_tlv_chain_mask;
+module_param_named(chain_mask, ath10k_tlv_chain_mask, uint, 0644);
+MODULE_PARM_DESC(chain_mask, "Debug: override the WMI init tx/rx chain mask");
+
+static uint ath10k_tlv_ast_skid;
+module_param_named(ast_skid, ath10k_tlv_ast_skid, uint, 0644);
+MODULE_PARM_DESC(ast_skid, "Debug: override the WMI init AST skid limit");
+
+static uint ath10k_tlv_num_peers;
+module_param_named(num_peers, ath10k_tlv_num_peers, uint, 0644);
+MODULE_PARM_DESC(num_peers, "Debug: override the WMI init peer count");
+
+struct ath10k_wmi_tlv_set_hw_mode {
+	__le32 pdev_id;
+	__le32 hw_mode_index;
+	__le32 num_band_to_mac;
+} __packed;
+
+/* Array members carry their own TLV header inline. */
+struct ath10k_wmi_tlv_band_to_mac {
+	__le32 tlv_hdr;
+	__le32 pdev_id;
+	__le32 start_freq;
+	__le32 end_freq;
+} __packed;
+
+static int ath10k_tlv_hw_mode = -1;
+module_param_named(hw_mode, ath10k_tlv_hw_mode, int, 0644);
+MODULE_PARM_DESC(hw_mode,
+		 "Append pdev_set_hw_mode + band_to_mac to WMI init (-1 = off)");
+
+static uint ath10k_tlv_pdev_id;
+/*
+ * Number of extra u32 words appended to the VDEV_START fixed param.
+ * ginkgo's firmware is the modem-loaded Xiaomi wlanmdsp, a converged-WMI build
+ * whose wmi_vdev_start_request_cmd_fixed_param continues past disable_hw_ack
+ * with preferred_tx_streams, preferred_rx_streams, he_ops, cac_duration_ms and
+ * regdomain. ath10k stops at disable_hw_ack, so the fixed param is short and
+ * every VDEV_START comes back with status 0xffffffff. Sweepable because the
+ * exact tail length depends on the firmware's fw-api vintage.
+ */
+static uint ath10k_tlv_vdev_start_ext;
+/* Override the regdomain pushed to the firmware (0 = use what ath10k derived). */
+static uint ath10k_tlv_set_rd;
+/*
+ * Force a non-zero beacon interval in VDEV_START. ath10k only ever assigns
+ * arvif->beacon_interval from bss_info_changed, which for a station arrives
+ * after association -- so a station's VDEV_START carries bcn_intval 0.
+ */
+static uint ath10k_tlv_bcn_intval;
+/*
+ * Override the frequency requested in VDEV_START. The firmware refuses a start
+ * when it thinks another context on a *different* channel is busy for >5 s,
+ * and skips contexts already on the requested channel -- so sweeping this can
+ * find the channel the stale context is pinned to.
+ */
+static uint ath10k_tlv_force_freq;
+module_param_named(force_freq, ath10k_tlv_force_freq, uint, 0644);
+MODULE_PARM_DESC(force_freq, "Override the VDEV_START channel frequency (MHz)");
+module_param_named(bcn_intval, ath10k_tlv_bcn_intval, uint, 0644);
+MODULE_PARM_DESC(bcn_intval, "Force this beacon interval in VDEV_START when it is 0");
+module_param_named(set_rd, ath10k_tlv_set_rd, uint, 0644);
+MODULE_PARM_DESC(set_rd, "Override the regdomain sent in PDEV_SET_REGDOMAIN");
+module_param_named(vdev_start_ext, ath10k_tlv_vdev_start_ext, uint, 0644);
+MODULE_PARM_DESC(vdev_start_ext,
+		 "Extra u32 words appended to the VDEV_START fixed param (0 = stock)");
+module_param_named(pdev_id, ath10k_tlv_pdev_id, uint, 0644);
+MODULE_PARM_DESC(pdev_id, "pdev_id used in the init hw-mode TLVs");
+
+static bool ath10k_tlv_res_cfg_ext;
+module_param_named(res_cfg_ext, ath10k_tlv_res_cfg_ext, bool, 0644);
+MODULE_PARM_DESC(res_cfg_ext,
+		 "Send the full-length WMI resource config with use_pdev_id set");
+
+#define WMI_TLV_TPC_BAND_2G	0
+#define WMI_TLV_TPC_BAND_5G	1
+
+/* The firmware's wmi_vdev_create_cmd_fixed_param, minus the TLV header. */
+struct ath10k_wmi_tlv_vdev_create_ext {
+	__le32 vdev_id;
+	__le32 vdev_type;
+	__le32 vdev_subtype;
+	struct wmi_mac_addr vdev_macaddr;
+	__le32 num_cfg_txrx_streams;
+	__le32 pdev_id;
+} __packed;
+
+struct ath10k_wmi_tlv_txrx_streams {
+	__le32 band;
+	__le32 supported_tx_streams;
+	__le32 supported_rx_streams;
+} __packed;
+
+static bool ath10k_tlv_txrx_streams;
+module_param_named(vdev_txrx_streams, ath10k_tlv_txrx_streams, bool, 0644);
+MODULE_PARM_DESC(vdev_txrx_streams,
+		 "Send vdev create with num_cfg_txrx_streams and the cfg_txrx_streams array, as the vendor driver does");
 #include "testmode.h"
 #include "txrx.h"
 #include <linux/bitfield.h>
@@ -800,6 +898,21 @@ static void ath10k_wmi_tlv_op_rx(struct ath10k *ar, struct sk_buff *skb)
 		ath10k_wmi_event_mgmt_tx_bundle_compl(ar, skb);
 		break;
 	default:
+		/*
+		 * 0x4009 is WMI_SERVICE_READY_EXT, which carries the firmware's
+		 * hw-mode list (WMI_SOC_MAC_PHY_HW_MODE_CAPS: num_hw_modes,
+		 * then an array of WMI_HW_MODE_CAPABILITIES each with a
+		 * hw_mode_id). ath10k has no handler, so the valid mode indices
+		 * for ath10k_core.hw_mode= are invisible. Dump the head of the
+		 * payload so they can be read off.
+		 */
+		if (id == 0x4009 || id == 0x4022)
+			ath10k_dbg_dump(ar, ATH10K_DBG_WMI, NULL,
+					id == 0x4009 ? "svc_rdy_ext: " :
+						       "svc_rdy_ext2: ",
+					skb->data,
+					skb->len < 560 ? skb->len : 560);
+
 		ath10k_dbg(ar, ATH10K_DBG_WMI, "Unknown eventid: %d\n", id);
 		break;
 	}
@@ -1775,6 +1888,11 @@ ath10k_wmi_tlv_op_gen_pdev_set_rd(struct ath10k *ar,
 	tlv->tag = __cpu_to_le16(WMI_TLV_TAG_STRUCT_PDEV_SET_REGDOMAIN_CMD);
 	tlv->len = __cpu_to_le16(sizeof(*cmd));
 	cmd = (void *)tlv->value;
+	if (ath10k_tlv_set_rd) {
+		rd = ath10k_tlv_set_rd;
+		rd2g = ath10k_tlv_set_rd;
+		rd5g = ath10k_tlv_set_rd;
+	}
 	cmd->regd = __cpu_to_le32(rd);
 	cmd->regd_2ghz = __cpu_to_le32(rd2g);
 	cmd->regd_5ghz = __cpu_to_le32(rd5g);
@@ -1869,6 +1987,19 @@ static struct sk_buff *ath10k_wmi_tlv_op_gen_init(struct ath10k *ar)
 	      (sizeof(*tlv) + sizeof(*cfg)) +
 	      (sizeof(*tlv) + chunks_len);
 
+	/*
+	 * qcacld's INIT does not stop after the memory chunks: it appends a
+	 * wmi_pdev_set_hw_mode_cmd_fixed_param and an array of
+	 * wmi_pdev_band_to_mac, i.e. the host *selecting a hardware mode and
+	 * mapping bands onto MACs*. Those values come from the
+	 * SERVICE_READY_EXT payload, which ath10k drops on the floor. Without
+	 * them the firmware never builds its per-MAC structures, and the first
+	 * vdev walks that table and dereferences NULL (entry 69).
+	 */
+	if (ath10k_tlv_hw_mode >= 0)
+		len += sizeof(*tlv) + sizeof(struct ath10k_wmi_tlv_set_hw_mode) +
+		       sizeof(*tlv) + sizeof(struct ath10k_wmi_tlv_band_to_mac);
+
 	skb = ath10k_wmi_alloc_skb(ar, len);
 	if (!skb)
 		return ERR_PTR(-ENOMEM);
@@ -1907,11 +2038,15 @@ static struct sk_buff *ath10k_wmi_tlv_op_gen_init(struct ath10k *ar)
 
 	cfg->num_vdevs = __cpu_to_le32(TARGET_TLV_NUM_VDEVS);
 
-	if (ar->hw_params.num_peers)
+	if (ath10k_tlv_num_peers)
+		cfg->num_peers = __cpu_to_le32(ath10k_tlv_num_peers);
+	else if (ar->hw_params.num_peers)
 		cfg->num_peers = __cpu_to_le32(ar->hw_params.num_peers);
 	else
 		cfg->num_peers = __cpu_to_le32(TARGET_TLV_NUM_PEERS);
-	cfg->ast_skid_limit = __cpu_to_le32(ar->hw_params.ast_skid_limit);
+	cfg->ast_skid_limit = __cpu_to_le32(ath10k_tlv_ast_skid ?
+					    ath10k_tlv_ast_skid :
+					    ar->hw_params.ast_skid_limit);
 	cfg->num_wds_entries = __cpu_to_le32(ar->hw_params.num_wds_entries);
 
 	if (test_bit(WMI_SERVICE_RX_FULL_REORDER, ar->wmi.svc_map)) {
@@ -1922,13 +2057,38 @@ static struct sk_buff *ath10k_wmi_tlv_op_gen_init(struct ath10k *ar)
 		cfg->num_offload_reorder_bufs = __cpu_to_le32(0);
 	}
 
+	/*
+	 * The firmware announces SERVICE_READY_EXT/EXT2 (which ath10k drops on
+	 * the floor) and then faults on the first vdev while walking a
+	 * per-index table. qcacld sets use_pdev_id whenever the firmware
+	 * advertises WMI_SERVICE_DEPRECATED_REPLACE, i.e. "mac_id is replaced
+	 * with pdev_id"; ath10k's resource config stops 40 fields short of the
+	 * firmware's, so it always says 0. Send the full-length config with
+	 * use_pdev_id set to see whether that is the missing allocation.
+	 */
+	if (ath10k_tlv_res_cfg_ext)
+		cfg->use_pdev_id = __cpu_to_le32(1);
+
 	cfg->num_peer_keys = __cpu_to_le32(2);
-	if (ar->hw_params.num_peers)
+	if (ath10k_tlv_num_peers)
+		cfg->num_tids = __cpu_to_le32(ath10k_tlv_num_peers * 2);
+	else if (ar->hw_params.num_peers)
 		cfg->num_tids = __cpu_to_le32(ar->hw_params.num_peers * 2);
 	else
 		cfg->num_tids = __cpu_to_le32(TARGET_TLV_NUM_TIDS);
-	cfg->tx_chain_mask = __cpu_to_le32(0x7);
-	cfg->rx_chain_mask = __cpu_to_le32(0x7);
+	/*
+	 * ath10k has always claimed three chains here. ginkgo's WCN3990 is 1x1
+	 * -- only ch0 is wired, there is no ch1 supply -- and the firmware
+	 * itself reports num_rf_chains 1 in the service-ready event. Allow
+	 * overriding so an over-claimed mask can be ruled in or out.
+	 */
+	if (ath10k_tlv_chain_mask) {
+		cfg->tx_chain_mask = __cpu_to_le32(ath10k_tlv_chain_mask);
+		cfg->rx_chain_mask = __cpu_to_le32(ath10k_tlv_chain_mask);
+	} else {
+		cfg->tx_chain_mask = __cpu_to_le32(0x7);
+		cfg->rx_chain_mask = __cpu_to_le32(0x7);
+	}
 	cfg->rx_timeout_pri[0] = __cpu_to_le32(0x64);
 	cfg->rx_timeout_pri[1] = __cpu_to_le32(0x64);
 	cfg->rx_timeout_pri[2] = __cpu_to_le32(0x64);
@@ -1968,6 +2128,38 @@ static struct sk_buff *ath10k_wmi_tlv_op_gen_init(struct ath10k *ar)
 		cfg->host_capab |= __cpu_to_le32(WMI_RSRC_CFG_FLAG_TX_ACK_RSSI);
 
 	ath10k_wmi_tlv_put_host_mem_chunks(ar, chunks);
+
+	if (ath10k_tlv_hw_mode >= 0) {
+		struct ath10k_wmi_tlv_set_hw_mode *hw;
+		struct ath10k_wmi_tlv_band_to_mac *b2m;
+
+		tlv = ptr;
+		tlv->tag = __cpu_to_le16(WMI_TLV_TAG_STRUCT_PDEV_SET_HW_MODE_CMD);
+		tlv->len = __cpu_to_le16(sizeof(*hw));
+		hw = (void *)tlv->value;
+		hw->pdev_id = __cpu_to_le32(ath10k_tlv_pdev_id);
+		hw->hw_mode_index = __cpu_to_le32(ath10k_tlv_hw_mode);
+		hw->num_band_to_mac = __cpu_to_le32(1);
+		ptr += sizeof(*tlv) + sizeof(*hw);
+
+		tlv = ptr;
+		tlv->tag = __cpu_to_le16(WMI_TLV_TAG_ARRAY_STRUCT);
+		tlv->len = __cpu_to_le16(sizeof(*b2m));
+		ptr += sizeof(*tlv);
+
+		b2m = ptr;
+		b2m->tlv_hdr = __cpu_to_le32(
+			(WMI_TLV_TAG_STRUCT_PDEV_BAND_TO_MAC << 16) |
+			((sizeof(*b2m) - sizeof(__le32)) & 0xffff));
+		b2m->pdev_id = __cpu_to_le32(ath10k_tlv_pdev_id);
+		/* one MAC covering both bands on this 1x1 part */
+		b2m->start_freq = __cpu_to_le32(2412);
+		b2m->end_freq = __cpu_to_le32(5925);
+
+		ath10k_dbg(ar, ATH10K_DBG_WMI,
+			   "wmi tlv init: hw_mode %d pdev_id %d + band_to_mac\n",
+			   ath10k_tlv_hw_mode, ath10k_tlv_pdev_id);
+	}
 
 	ath10k_dbg(ar, ATH10K_DBG_WMI, "wmi tlv init\n");
 	return skb;
@@ -2144,6 +2336,76 @@ ath10k_wmi_tlv_op_gen_vdev_create(struct ath10k *ar,
 	struct wmi_tlv *tlv;
 	struct sk_buff *skb;
 
+	if (ath10k_tlv_txrx_streams) {
+		/*
+		 * The firmware's wmi_vdev_create_cmd_fixed_param carries two
+		 * more members than ath10k's struct does (num_cfg_txrx_streams
+		 * and pdev_id), and its header states the fixed param "is
+		 * followed by another TLV of array of structures
+		 * wmi_vdev_txrx_streams cfg_txrx_streams[]". The vendor driver
+		 * always emits both; ath10k emits neither, stopping after the
+		 * MAC address. Build the vendor-shaped command instead.
+		 */
+		struct ath10k_wmi_tlv_vdev_create_ext *ext;
+		struct ath10k_wmi_tlv_txrx_streams *streams;
+		size_t arr_len = 2 * (sizeof(*tlv) + sizeof(*streams));
+		size_t len = sizeof(*tlv) + sizeof(*ext) +
+			     sizeof(*tlv) + arr_len;
+		void *ptr;
+
+		skb = ath10k_wmi_alloc_skb(ar, len);
+		if (!skb)
+			return ERR_PTR(-ENOMEM);
+
+		ptr = (void *)skb->data;
+
+		tlv = ptr;
+		tlv->tag = __cpu_to_le16(WMI_TLV_TAG_STRUCT_VDEV_CREATE_CMD);
+		tlv->len = __cpu_to_le16(sizeof(*ext));
+		ext = (void *)tlv->value;
+		ext->vdev_id = __cpu_to_le32(vdev_id);
+		ext->vdev_type = __cpu_to_le32(vdev_type);
+		ext->vdev_subtype = __cpu_to_le32(vdev_subtype);
+		ether_addr_copy(ext->vdev_macaddr.addr, mac_addr);
+		ext->num_cfg_txrx_streams = __cpu_to_le32(2);
+		/*
+		 * NOT zero. This firmware's MAC_PHY_CAPABILITIES in
+		 * SERVICE_READY_EXT reports pdev_id 1, and pdev_id 0 means
+		 * WMI_PDEV_ID_SOC ("all pdevs"), which leaves the vdev bound to
+		 * no real pdev -- every later VDEV_START is then refused with
+		 * status 0xffffffff.
+		 */
+		ext->pdev_id = __cpu_to_le32(ath10k_tlv_pdev_id);
+		ptr += sizeof(*tlv) + sizeof(*ext);
+
+		tlv = ptr;
+		tlv->tag = __cpu_to_le16(WMI_TLV_TAG_ARRAY_STRUCT);
+		tlv->len = __cpu_to_le16(arr_len);
+		ptr += sizeof(*tlv);
+
+		/* 2.4 GHz, then 5 GHz. ginkgo is 1x1, so one stream each. */
+		tlv = ptr;
+		tlv->tag = __cpu_to_le16(WMI_TLV_TAG_STRUCT_VDEV_TXRX_STREAMS);
+		tlv->len = __cpu_to_le16(sizeof(*streams));
+		streams = (void *)tlv->value;
+		streams->band = __cpu_to_le32(WMI_TLV_TPC_BAND_2G);
+		streams->supported_tx_streams = __cpu_to_le32(1);
+		streams->supported_rx_streams = __cpu_to_le32(1);
+		ptr += sizeof(*tlv) + sizeof(*streams);
+
+		tlv = ptr;
+		tlv->tag = __cpu_to_le16(WMI_TLV_TAG_STRUCT_VDEV_TXRX_STREAMS);
+		tlv->len = __cpu_to_le16(sizeof(*streams));
+		streams = (void *)tlv->value;
+		streams->band = __cpu_to_le32(WMI_TLV_TPC_BAND_5G);
+		streams->supported_tx_streams = __cpu_to_le32(1);
+		streams->supported_rx_streams = __cpu_to_le32(1);
+
+		ath10k_dbg(ar, ATH10K_DBG_WMI,
+			   "wmi tlv vdev create (with txrx streams)\n");
+		return skb;
+	}
+
 	skb = ath10k_wmi_alloc_skb(ar, sizeof(*tlv) + sizeof(*cmd));
 	if (!skb)
 		return ERR_PTR(-ENOMEM);
@@ -2191,7 +2453,7 @@ ath10k_wmi_tlv_op_gen_vdev_start(struct ath10k *ar,
 	struct wmi_channel *ch;
 	struct wmi_tlv *tlv;
 	struct sk_buff *skb;
-	size_t len;
+	size_t len, ext_len;
 	void *ptr;
 	u32 flags = 0;
 
@@ -2200,7 +2462,8 @@ ath10k_wmi_tlv_op_gen_vdev_start(struct ath10k *ar,
 	if (WARN_ON(arg->ssid_len > sizeof(cmd->ssid.ssid)))
 		return ERR_PTR(-EINVAL);
 
-	len = (sizeof(*tlv) + sizeof(*cmd)) +
+	ext_len = ath10k_tlv_vdev_start_ext * sizeof(__le32);
+	len = (sizeof(*tlv) + sizeof(*cmd) + ext_len) +
 	      (sizeof(*tlv) + sizeof(*ch)) +
 	      (sizeof(*tlv) + 0);
 	skb = ath10k_wmi_alloc_skb(ar, len);
@@ -2216,11 +2479,12 @@ ath10k_wmi_tlv_op_gen_vdev_start(struct ath10k *ar,
 
 	tlv = ptr;
 	tlv->tag = __cpu_to_le16(WMI_TLV_TAG_STRUCT_VDEV_START_REQUEST_CMD);
-	tlv->len = __cpu_to_le16(sizeof(*cmd));
+	tlv->len = __cpu_to_le16(sizeof(*cmd) + ext_len);
 	cmd = (void *)tlv->value;
 	cmd->vdev_id = __cpu_to_le32(arg->vdev_id);
-	cmd->bcn_intval = __cpu_to_le32(arg->bcn_intval);
-	cmd->dtim_period = __cpu_to_le32(arg->dtim_period);
+	cmd->bcn_intval = __cpu_to_le32(arg->bcn_intval ?: ath10k_tlv_bcn_intval);
+	cmd->dtim_period = __cpu_to_le32(arg->dtim_period ?:
+					 (ath10k_tlv_bcn_intval ? 1 : 0));
 	cmd->flags = __cpu_to_le32(flags);
 	cmd->bcn_tx_rate = __cpu_to_le32(arg->bcn_tx_rate);
 	cmd->bcn_tx_power = __cpu_to_le32(arg->bcn_tx_power);
@@ -2231,14 +2495,32 @@ ath10k_wmi_tlv_op_gen_vdev_start(struct ath10k *ar,
 		memcpy(cmd->ssid.ssid, arg->ssid, arg->ssid_len);
 	}
 
+	if (ext_len) {
+		/*
+		 * Converged tail: preferred_tx_streams, preferred_rx_streams,
+		 * he_ops, cac_duration_ms, regdomain. ginkgo is 1x1, so one
+		 * stream each; the rest are zero.
+		 */
+		static const u32 vals[] = { 1, 1, 0, 0, 0, 0 };
+		__le32 *ext = (void *)(cmd + 1);
+		unsigned int i;
+
+		for (i = 0; i < ath10k_tlv_vdev_start_ext; i++)
+			ext[i] = __cpu_to_le32(i < ARRAY_SIZE(vals) ? vals[i] : 0);
+	}
+
 	ptr += sizeof(*tlv);
-	ptr += sizeof(*cmd);
+	ptr += sizeof(*cmd) + ext_len;
 
 	tlv = ptr;
 	tlv->tag = __cpu_to_le16(WMI_TLV_TAG_STRUCT_CHANNEL);
 	tlv->len = __cpu_to_le16(sizeof(*ch));
 	ch = (void *)tlv->value;
 	ath10k_wmi_put_wmi_channel(ar, ch, &arg->channel);
+	if (ath10k_tlv_force_freq) {
+		ch->mhz = __cpu_to_le32(ath10k_tlv_force_freq);
+		ch->band_center_freq1 = __cpu_to_le32(ath10k_tlv_force_freq);
+	}
 
 	ptr += sizeof(*tlv);
 	ptr += sizeof(*ch);

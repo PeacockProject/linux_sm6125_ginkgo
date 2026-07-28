@@ -1786,6 +1786,55 @@ struct wmi_tlv_resource_config {
 	__le32 num_ocb_channels;
 	__le32 num_ocb_schedules;
 	__le32 host_capab;
+	/*
+	 * Everything below is what the firmware's wmi_resource_config has
+	 * grown since ath10k's copy was written. The WMI TLV layer pads a
+	 * short fixed param, so omitting these is "legal" -- but it means the
+	 * firmware sees zero for all of them, including use_pdev_id, which
+	 * qcacld sets whenever the firmware advertises
+	 * WMI_SERVICE_DEPRECATED_REPLACE ("mac_id is replaced with pdev_id in
+	 * converged firmware"). Sent only when ath10k_core.res_cfg_ext=1.
+	 */
+	__le32 smart_ant_cap;
+	__le32 BK_Minfree;
+	__le32 BE_Minfree;
+	__le32 VI_Minfree;
+	__le32 VO_Minfree;
+	__le32 alloc_frag_desc_for_data_pkt;
+	__le32 num_ns_ext_tuples_cfg;
+	__le32 bpf_instruction_size;
+	__le32 max_bssid_rx_filters;
+	__le32 use_pdev_id;
+	__le32 max_num_dbs_scan_duty_cycle;
+	__le32 max_num_group_keys;
+	__le32 peer_map_unmap_v2_support;
+	__le32 peer_map_unmap_versions;
+	__le32 sched_params;
+	__le32 twt_ap_pdev_count;
+	__le32 twt_ap_sta_count;
+	__le32 max_nlo_ssids;
+	__le32 num_packet_filters;
+	__le32 num_max_sta_vdevs;
+	__le32 max_bssid_indicator;
+	__le32 ul_resp_config;
+	__le32 msdu_flow_override_config0;
+	__le32 msdu_flow_override_config1;
+	__le32 flags2;
+	__le32 host_service_flags;
+	__le32 max_rnr_neighbours;
+	__le32 ema_max_vap_cnt;
+	__le32 ema_max_profile_period;
+	__le32 max_ndp_sessions;
+	__le32 max_ndi_interfaces;
+	__le32 max_ap_vaps;
+	__le32 cbc_flow_ena;
+	__le32 ema_init_config;
+	__le32 carrier_config;
+	__le32 num_of_linkview_peers;
+	__le32 num_of_linkview_msduqs_per_tid;
+	__le32 num_max_active_vdevs;
+	__le32 num_max_mlo_link_per_ml_bss;
+	__le32 num_max_active_mlo_link_per_ml_bss;
 } __packed;
 
 /* structure describing host memory chunk. */
