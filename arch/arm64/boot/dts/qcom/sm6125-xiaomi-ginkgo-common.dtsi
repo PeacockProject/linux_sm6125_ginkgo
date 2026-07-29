@@ -846,6 +846,26 @@
  * match this device as its "bluetooth" target.
  */
 /* uart9 lives on QUP wrapper 1, which is disabled by default. */
+/*
+ * The PMIC RTC counter is owned by TrustZone and cannot be written from the AP
+ * (RTC_SET_TIME returns -ENODEV without an offset cell). rtc-pm8xxx instead
+ * keeps a Unix-epoch offset in nvmem, so give it a four-byte cell in the
+ * PMI632's SDAM. 0xbc is clear of the LPG's registers (0x40-0x47, 0xe5-0xe6)
+ * and the LPG is disabled on this board anyway.
+ */
+&pmi632_sdam_7 {
+	status = "okay";
+
+	rtc_offset: rtc-offset@bc {
+		reg = <0xbc 0x4>;
+	};
+};
+
+&pm6125_rtc {
+	nvmem-cells = <&rtc_offset>;
+	nvmem-cell-names = "offset";
+};
+
 &qupv3_id_1 {
 	status = "okay";
 };
