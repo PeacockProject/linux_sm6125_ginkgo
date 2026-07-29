@@ -963,10 +963,16 @@
  * off the CC resistors.
  */
 /*
- * Notification LED. Stock declares a qcom,tri-led at 0xd000 with red, green and
- * blue children, but that is boilerplate: this phone has a single white LED and
- * only LPG channel 1 is populated. Driving channels 2 and 3 does nothing,
- * confirmed on two separate units.
+ * Notification LED. Stock's DT declares a qcom,tri-led at 0xd000 with red,
+ * green and blue children, but its driver only registers "blue" and "green" --
+ * there is no red channel. Here only LPG channel 1 produces light; channels 2
+ * and 3 do nothing, checked individually on two units.
+ *
+ * Which colour channel 1 physically is was not established: driving stock's
+ * blue and green from Android gave the same faint dot we get, and from recovery
+ * neither lit at all (recovery likely leaves the LPG unconfigured). Described
+ * as a single LED because that is what is demonstrably true; the colour id is
+ * a best guess.
  */
 &pmi632_lpg {
 	status = "okay";
