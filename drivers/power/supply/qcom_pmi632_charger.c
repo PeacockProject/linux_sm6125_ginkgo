@@ -19,6 +19,7 @@
 
 #include <linux/bitfield.h>
 #include <linux/bits.h>
+#include <linux/interrupt.h>
 #include <linux/mod_devicetable.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
@@ -168,6 +169,20 @@ static const struct power_supply_desc pmi632_usb_desc = {
 	.get_property	= pmi632_usb_get_property,
 };
 
+static irqreturn_t pmi632_usb_plugin_irq(int irq, void *data)
+{
+	struct pmi632_charger *chg = data;
+
+	/*
+	 * Without this the gauge never re-reads us: generic-adc-battery only
+	 * re-evaluates on an external-power-changed notification, so it would
+	 * sit on "Discharging" with a charger attached.
+	 */
+	power_supply_changed(chg->usb_psy);
+
+	return IRQ_HANDLED;
+}
+
 static int pmi632_charger_probe(struct platform_device *pdev)
 {
 	struct power_supply_config psy_cfg = {};
@@ -203,6 +218,15 @@ static int pmi632_charger_probe(struct platform_device *pdev)
 	if (IS_ERR(chg->usb_psy))
 		return dev_err_probe(dev, PTR_ERR(chg->usb_psy),
 				     "failed to register USB power supply\n");
+
+	ret = platform_get_irq_byname(pdev, "usb-plugin");
+	if (ret < 0)
+		return ret;
+
+	ret = devm_request_threaded_irq(dev, ret, NULL, pmi632_usb_plugin_irq,
+					IRQF_ONESHOT, "usb-plugin", chg);
+	if (ret)
+		return dev_err_probe(dev, ret, "cannot get usb-plugin irq\n");
 
 	return 0;
 }
