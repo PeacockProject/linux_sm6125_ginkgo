@@ -962,6 +962,11 @@
  * No PD: pmi632-typec has no PD PHY, so this negotiates power the legacy way
  * off the CC resistors.
  */
+/* Vibrator: pmi632.dtsi already describes it at 0x5700, matching stock. */
+&pmi632_vib {
+	status = "okay";
+};
+
 /*
  * Camera flash. Stock drives this as qcom,qpnp-flash-led-v2 at 0xd300 with two
  * flash channels at 1500 mA max (1000 mA default) and torch at 500 mA;
