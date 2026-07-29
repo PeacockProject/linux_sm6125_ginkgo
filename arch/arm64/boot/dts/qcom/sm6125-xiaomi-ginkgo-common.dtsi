@@ -846,6 +846,41 @@
  * match this device as its "bluetooth" target.
  */
 /* uart9 lives on QUP wrapper 1, which is disabled by default. */
+/ {
+	/*
+	 * ATL 4124117 4000 mAh cell. Specs and the OCV curve are the vendor's
+	 * own, from downstream qg-batterydata-atl-4000mah.dtsi
+	 * (4124117_LC_M516_ATL_4000mAH_PMI632, batt-id 68 kOhm): 4.4 V max,
+	 * 3.5 V cutoff, 3 A fast charge. The capacity table is that profile's
+	 * qcom,pc-temp-v1-lut column for 25 C, converted from its 0.01 percent
+	 * SOC rows and 100 uV data units.
+	 */
+	battery: battery {
+		compatible = "simple-battery";
+
+		charge-full-design-microamp-hours = <4000000>;
+		constant-charge-current-max-microamp = <3000000>;
+		voltage-max-design-microvolt = <4400000>;
+		voltage-min-design-microvolt = <3500000>;
+
+		ocv-capacity-celsius = <25>;
+		ocv-capacity-table-0 = <4386600 100>, <4362300 98>, <4338100 96>, <4314000 94>, <4290100 92>, <4266300 90>, <4242900 88>, <4219700 86>, <4197100 84>, <4174800 82>, <4152700 80>, <4130800 78>, <4109400 76>, <4089400 74>, <4070100 72>, <4050500 70>, <4029700 68>, <4010100 66>, <3994000 64>, <3979900 62>, <3963400 60>, <3941700 58>, <3919800 56>, <3901500 54>, <3885100 52>, <3871900 50>, <3862000 48>, <3853300 46>, <3844700 44>, <3836500 42>, <3829200 40>, <3822500 38>, <3816600 36>, <3811700 34>, <3807700 32>, <3803500 30>, <3799300 28>, <3794700 26>, <3788200 24>, <3779600 22>, <3769700 20>, <3758100 18>, <3744800 16>, <3728500 14>, <3714600 12>, <3706100 10>, <3703700 9>, <3702400 8>, <3700300 7>, <3693000 6>, <3662500 5>, <3617100 4>, <3558200 3>, <3477500 2>, <3350500 1>, <3000000 0>;
+	};
+
+	/*
+	 * Mainline has no charger or fuel-gauge driver for the PMI632, so read
+	 * the cell straight off its ADC. This reports voltage and a
+	 * curve-derived capacity; it does not control charging.
+	 */
+	fuel-gauge {
+		compatible = "adc-battery";
+
+		io-channels = <&pmi632_adc ADC5_VBAT_SNS>;
+		io-channel-names = "voltage";
+		monitored-battery = <&battery>;
+	};
+};
+
 /*
  * The PMIC RTC counter is owned by TrustZone and cannot be written from the AP
  * (RTC_SET_TIME returns -ENODEV without an offset cell). rtc-pm8xxx instead
