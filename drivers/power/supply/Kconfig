@@ -731,6 +731,16 @@ config CHARGER_MT6370
 	  This driver can also be built as a module. If so, the module
 	  will be called "mt6370-charger".
 
+config CHARGER_QCOM_PMI632
+	tristate "Qualcomm PMI632 charger status"
+	depends on MFD_SPMI_PMIC || COMPILE_TEST
+	depends on OF
+	help
+	  Say Y to report input-power and charge-state information from the
+	  SMB5 charger inside the Qualcomm PMI632 PMIC. This is read-only: it
+	  lets a battery gauge distinguish charging from discharging, but does
+	  not control charge current, float voltage or termination.
+
 config CHARGER_QCOM_SMBB
 	tristate "Qualcomm Switch-Mode Battery Charger and Boost"
 	depends on MFD_SPMI_PMIC || COMPILE_TEST

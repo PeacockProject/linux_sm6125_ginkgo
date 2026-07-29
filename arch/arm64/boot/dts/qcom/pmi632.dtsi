@@ -50,6 +50,13 @@
 			status = "disabled";
 		};
 
+		pmi632_charger: charger@1000 {
+			compatible = "qcom,pmi632-charger";
+			reg = <0x1000>;
+
+			status = "disabled";
+		};
+
 		pmi632_typec: typec@1500 {
 			compatible = "qcom,pmi632-typec";
 			reg = <0x1500>;
