@@ -855,6 +855,9 @@ static int max98927_suspend(struct device *dev)
 {
 	struct max98927_priv *max98927 = dev_get_drvdata(dev);
 
+	if (max98927->uncached)
+		return 0;
+
 	regcache_cache_only(max98927->regmap, true);
 	regcache_mark_dirty(max98927->regmap);
 	return 0;
@@ -865,6 +868,9 @@ static int max98927_resume(struct device *dev)
 
 	regmap_write(max98927->regmap, MAX98927_R0100_SOFT_RESET,
 		     MAX98927_SOFT_RESET);
+	if (max98927->uncached)
+		return 0;
+
 	regcache_cache_only(max98927->regmap, false);
 	regcache_sync(max98927->regmap);
 	return 0;
@@ -975,6 +981,7 @@ static int max98927_i2c_probe(struct i2c_client *i2c)
 		cfg.readable_reg = NULL;
 		cfg.volatile_reg = NULL;
 		cfg.cache_type = REGCACHE_NONE;
+		max98927->uncached = true;
 		max98927->regmap = devm_regmap_init_i2c(i2c, &cfg);
 	}
 	if (IS_ERR(max98927->regmap)) {

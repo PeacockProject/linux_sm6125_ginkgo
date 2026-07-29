@@ -308,5 +308,7 @@ struct max98927_priv {
 	unsigned int provider;
 	unsigned int digital_gain;
 	bool tdm_mode;
+	/* second-source part runs uncached; regcache_*() must be skipped */
+	bool uncached;
 };
 #endif
