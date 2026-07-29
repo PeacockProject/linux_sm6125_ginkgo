@@ -459,6 +459,9 @@ static int dwc3_qcom_suspend(struct dwc3_qcom *qcom, bool wakeup)
 	return 0;
 }
 
+static void dwc3_qcom_select_utmi_clk(struct dwc3_qcom *qcom);
+static void dwc3_qcom_vbus_override_enable(struct dwc3_qcom *qcom, bool enable);
+
 static int dwc3_qcom_resume(struct dwc3_qcom *qcom, bool wakeup)
 {
 	int ret;
@@ -489,6 +492,21 @@ static int dwc3_qcom_resume(struct dwc3_qcom *qcom, bool wakeup)
 				  pwr_evnt_irq_stat_reg[i],
 				  PWR_EVNT_LPM_IN_L2_MASK | PWR_EVNT_LPM_OUT_L2_MASK);
 	}
+
+	/*
+	 * QSCRATCH sits inside USB30_PRIM_GDSC, which has no flip-flop
+	 * retention, so genpd collapsing the domain across system suspend
+	 * loses everything probe wrote there. Re-apply it: the pipe clock
+	 * selection, because on parts with no SS PHY the core's pipe clock is
+	 * the UTMI clock routed through QSCRATCH, and the VBUS override,
+	 * without which the controller never sees session-valid again no
+	 * matter what the cable does.
+	 */
+	if (device_property_read_bool(qcom->dev, "qcom,select-utmi-as-pipe-clk"))
+		dwc3_qcom_select_utmi_clk(qcom);
+
+	if (qcom->mode != USB_DR_MODE_HOST)
+		dwc3_qcom_vbus_override_enable(qcom, true);
 
 	qcom->is_suspended = false;
 
