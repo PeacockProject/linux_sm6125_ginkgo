@@ -953,6 +953,63 @@
 };
 
 /*
+ * USB host mode. The Type-C port controller decides the role and drives VBUS
+ * through the PMI632's boost regulator; dwc3 follows it via usb-role-switch.
+ * Sink (the normal case, plugged into a host) still lands in peripheral mode,
+ * which is what the gadget serial console depends on.
+ *
+ * No PD: pmi632-typec has no PD PHY, so this negotiates power the legacy way
+ * off the CC resistors.
+ */
+&pmi632_vbus {
+	regulator-min-microamp = <500000>;
+	regulator-max-microamp = <1000000>;
+
+	status = "okay";
+};
+
+&pmi632_typec {
+	status = "okay";
+
+	connector {
+		compatible = "usb-c-connector";
+
+		power-role = "dual";
+		data-role = "dual";
+		self-powered;
+
+		typec-power-opmode = "default";
+		pd-disable;
+
+		vbus-supply = <&pmi632_vbus>;
+
+		ports {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			port@0 {
+				reg = <0>;
+
+				pmi632_hs_in: endpoint {
+					remote-endpoint = <&usb_dwc3_hs>;
+				};
+			};
+		};
+	};
+};
+
+&usb3_dwc3 {
+	dr_mode = "otg";
+	usb-role-switch;
+
+	port {
+		usb_dwc3_hs: endpoint {
+			remote-endpoint = <&pmi632_hs_in>;
+		};
+	};
+};
+
+/*
  * Bring up the ADSP (LPASS Q6). Its GLINK edge exposes the LPASS APR audio and
  * fastrpc channels plus an IPCRTR channel that qrtr-smd binds, giving the
  * in-kernel QRTR network a transport. Firmware is the device's own TZ-signed
