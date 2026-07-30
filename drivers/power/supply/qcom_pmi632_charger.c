@@ -37,7 +37,17 @@
 #define  USE_USBIN				BIT(4)
 #define  VALID_INPUT_POWER_SOURCE_STS		BIT(0)
 
+/* charge-control configuration, from the vendor's smb5_pmi632_params */
+#define CHGR_FAST_CHARGE_CURRENT_CFG		0x061	/* step 50 mA, max 3 A   */
+#define CHGR_FLOAT_VOLTAGE_CFG			0x070	/* step 10 mV, 3.6-4.8 V */
+#define CHGR_JEITA_EN_CFG			0x090
+#define  JEITA_EN_HOT_SL_FCV			BIT(3)
+#define  JEITA_EN_COLD_SL_FCV			BIT(2)
+#define  JEITA_EN_HOT_SL_CCC			BIT(1)
+#define  JEITA_EN_COLD_SL_CCC			BIT(0)
+
 /* USBIN block, 0x300 above CHGR */
+#define USBIN_CURRENT_LIMIT_CFG			0x370	/* step 50 mA, max 3 A */
 #define USBIN_INT_RT_STS			0x310
 #define  USBIN_PLUGIN_RT_STS			BIT(4)
 
@@ -63,6 +73,55 @@ struct pmi632_charger {
 static int pmi632_read(struct pmi632_charger *chg, u16 offset, unsigned int *val)
 {
 	return regmap_read(chg->regmap, chg->base + offset, val);
+}
+
+static int pmi632_write(struct pmi632_charger *chg, u16 offset, unsigned int val)
+{
+	return regmap_write(chg->regmap, chg->base + offset, val);
+}
+
+/*
+ * Raise the input current limit to the value this board's own bootloader
+ * programs (1.5 A).
+ *
+ * Nothing else re-applies it. After the bootloader hands over, the limit is
+ * whatever charger autodetection settles on, which for a plain USB port is
+ * SDP-class -- around 500 mA, or 2.5 W. That is less than this phone draws with
+ * the modem up and wifi associated, so it discharges while reporting
+ * "Charging", and eventually resets. A low-battery reset is indistinguishable
+ * from a driver hang over the gadget serial, which cost real debugging time
+ * (MAINLINING.md entry 106).
+ *
+ * Deliberately narrow: input current limit only. Fast-charge current, float
+ * voltage and the JEITA thresholds are left exactly as the bootloader set them
+ * -- those govern what is pushed into the cell, and 1.5 A of *input* is the
+ * OEM's own setting for this hardware, not a number invented here. The limit is
+ * only ever raised, never lowered, so a supply that negotiated more keeps it.
+ */
+#define PMI632_ICL_TARGET_MA	1500
+#define PMI632_ICL_STEP_MA	50
+
+static void pmi632_apply_icl(struct pmi632_charger *chg)
+{
+	unsigned int target = PMI632_ICL_TARGET_MA / PMI632_ICL_STEP_MA;
+	unsigned int cur;
+	int ret;
+
+	ret = pmi632_read(chg, USBIN_CURRENT_LIMIT_CFG, &cur);
+	if (ret)
+		return;
+
+	if (cur >= target)
+		return;
+
+	ret = pmi632_write(chg, USBIN_CURRENT_LIMIT_CFG, target);
+	if (ret) {
+		dev_warn(chg->dev, "could not raise usb icl: %d\n", ret);
+		return;
+	}
+
+	dev_info(chg->dev, "usb icl raised %u -> %u mA\n",
+		 cur * PMI632_ICL_STEP_MA, target * PMI632_ICL_STEP_MA);
 }
 
 static int pmi632_usb_online(struct pmi632_charger *chg, int *online)
@@ -180,6 +239,9 @@ static irqreturn_t pmi632_usb_plugin_irq(int irq, void *data)
 	 */
 	power_supply_changed(chg->usb_psy);
 
+	/* charger autodetection re-runs on every attach, so re-apply */
+	pmi632_apply_icl(chg);
+
 	return IRQ_HANDLED;
 }
 
@@ -209,6 +271,31 @@ static int pmi632_charger_probe(struct platform_device *pdev)
 	ret = pmi632_read(chg, CHGR_BATTERY_CHARGER_STATUS_1, &stat);
 	if (ret)
 		return dev_err_probe(dev, ret, "cannot read charger status\n");
+
+	/*
+	 * Report the charge configuration the bootloader left behind. This
+	 * driver does not write it -- getting float voltage or charge current
+	 * wrong damages the cell rather than the software -- but knowing what
+	 * the hardware is actually doing is the prerequisite for ever doing so.
+	 * Scaling comes from the vendor's smb5_pmi632_params.
+	 */
+	{
+		unsigned int fcc, fv, icl, jeita;
+
+		if (!pmi632_read(chg, CHGR_FAST_CHARGE_CURRENT_CFG, &fcc) &&
+		    !pmi632_read(chg, CHGR_FLOAT_VOLTAGE_CFG, &fv) &&
+		    !pmi632_read(chg, USBIN_CURRENT_LIMIT_CFG, &icl) &&
+		    !pmi632_read(chg, CHGR_JEITA_EN_CFG, &jeita))
+			dev_info(dev,
+				 "charge config: fcc %u mA, float %u mV, usb icl %u mA, jeita %s%s%s%s\n",
+				 fcc * 50, 3600 + fv * 10, icl * 50,
+				 jeita & JEITA_EN_HOT_SL_FCV  ? "hot-fv "  : "",
+				 jeita & JEITA_EN_COLD_SL_FCV ? "cold-fv " : "",
+				 jeita & JEITA_EN_HOT_SL_CCC  ? "hot-cc "  : "",
+				 jeita & JEITA_EN_COLD_SL_CCC ? "cold-cc " : "");
+	}
+
+	pmi632_apply_icl(chg);
 
 	psy_cfg.drv_data = chg;
 	psy_cfg.fwnode = dev_fwnode(dev);
