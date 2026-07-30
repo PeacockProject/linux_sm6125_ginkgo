@@ -878,7 +878,14 @@ void vfe_isr_reset_ack(struct vfe_device *vfe)
  */
 void vfe_pm_domain_off(struct vfe_device *vfe)
 {
-	if (!vfe->genpd)
+	/*
+	 * Not nestable: ISPIF calls camss_pm_domain_on()/off() for both VFEs
+	 * from ispif_reset(), independently of the VFE's own vfe_get()/
+	 * vfe_put(). The link can therefore already be gone by the time the
+	 * VFE drops it, and device_link_del(NULL) oopses in
+	 * device_link_put_kref().
+	 */
+	if (!vfe->genpd || !vfe->genpd_link)
 		return;
 
 	device_link_del(vfe->genpd_link);
@@ -894,6 +901,10 @@ int vfe_pm_domain_on(struct vfe_device *vfe)
 	struct camss *camss = vfe->camss;
 
 	if (!vfe->genpd)
+		return 0;
+
+	/* already linked (see the comment in vfe_pm_domain_off) */
+	if (vfe->genpd_link)
 		return 0;
 
 	vfe->genpd_link = device_link_add(camss->dev, vfe->genpd,
