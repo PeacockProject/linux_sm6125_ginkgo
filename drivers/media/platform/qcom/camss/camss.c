@@ -5385,9 +5385,17 @@ static int camss_probe(struct platform_device *pdev)
 	if (!camss->csid)
 		return -ENOMEM;
 
+	/*
+	 * CAMSS_660 was missing here while sdm660_resources still declares
+	 * .ispif_res, so camss->ispif stayed NULL and the driver wired CSID
+	 * straight to the VFE. On this hardware ISPIF is really in the data
+	 * path (downstream has qcom,ispif-v3.0), and the VFE never sees SOF
+	 * without it.
+	 */
 	if (camss->res->version == CAMSS_8x16 ||
 	    camss->res->version == CAMSS_8x39 ||
 	    camss->res->version == CAMSS_8x53 ||
+	    camss->res->version == CAMSS_660 ||
 	    camss->res->version == CAMSS_8x96) {
 		camss->ispif = devm_kcalloc(dev, 1, sizeof(*camss->ispif), GFP_KERNEL);
 		if (!camss->ispif)

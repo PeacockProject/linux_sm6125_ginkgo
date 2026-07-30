@@ -490,8 +490,12 @@ static int pipeline_pm_power_one(struct media_entity *entity, int change)
 
 	if (entity->use_count == 0 && change > 0 && subdev != NULL) {
 		ret = v4l2_subdev_call(subdev, core, s_power, 1);
-		if (ret < 0 && ret != -ENOIOCTLCMD)
+		if (ret < 0 && ret != -ENOIOCTLCMD) {
+			/* LOCAL DEBUG: name the entity that refused to power up */
+			pr_err("pipeline_pm: entity '%s' s_power failed: %d\n",
+			       entity->name, ret);
 			return ret;
+		}
 	}
 
 	entity->use_count += change;

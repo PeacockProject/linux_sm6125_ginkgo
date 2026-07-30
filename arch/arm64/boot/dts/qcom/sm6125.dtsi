@@ -2113,7 +2113,15 @@
 				 <&gcc GCC_CAMSS_VFE1_CLK>,
 				 <&gcc GCC_CAMSS_VFE1_STREAM_CLK>,
 				 <&gcc GCC_CAMSS_VFE_VBIF_AHB_CLK>,
-				 <&gcc GCC_CAMSS_VFE_VBIF_AXI_CLK>;
+				 <&gcc GCC_CAMSS_VFE_VBIF_AXI_CLK>,
+				 <&gcc GCC_CAMSS_CSI0PIX_CLK>,
+				 <&gcc GCC_CAMSS_CSI0RDI_CLK>,
+				 <&gcc GCC_CAMSS_CSI1PIX_CLK>,
+				 <&gcc GCC_CAMSS_CSI1RDI_CLK>,
+				 <&gcc GCC_CAMSS_CSI2PIX_CLK>,
+				 <&gcc GCC_CAMSS_CSI2RDI_CLK>,
+				 <&gcc GCC_CAMSS_CSI3PIX_CLK>,
+				 <&gcc GCC_CAMSS_CSI3RDI_CLK>;
 			clock-names = "ahb",
 				      "cphy_csid0",
 				      "cphy_csid1",
@@ -2155,10 +2163,29 @@
 				      "vfe1",
 				      "vfe1_stream",
 				      "vfe_ahb",
-				      "vfe_axi";
+				      "vfe_axi",
+				      "csi0_pix",
+				      "csi0_rdi",
+				      "csi1_pix",
+				      "csi1_rdi",
+				      "csi2_pix",
+				      "csi2_rdi",
+				      "csi3_pix",
+				      "csi3_rdi";
 
+			iommus = <&apps_smmu 0x420 0x0000>,
+				 <&apps_smmu 0x421 0x0002>;
+
+			/*
+			 * The CAMSS-wide GDSC must be last: camss_configure_pd()
+			 * treats a power-domain count above the VFE count as
+			 * "the extra one powers the whole block", and without it
+			 * gcc_camss_top_ahb_clk cannot be enabled at all
+			 * ("status stuck at 'off'" -> pipeline power-up -EBUSY).
+			 */
 			power-domains = <&gcc CAMSS_VFE0_GDSC>,
-					<&gcc CAMSS_VFE1_GDSC>;
+					<&gcc CAMSS_VFE1_GDSC>,
+					<&gcc CAMSS_TOP_GDSC>;
 
 			status = "disabled";
 
