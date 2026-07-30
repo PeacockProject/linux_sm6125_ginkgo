@@ -355,6 +355,68 @@
 	status = "okay";
 };
 
+/*
+ * Sensor hunt (temporary): the SSC registry on the persist partition names every
+ * part and its I2C address, but numbers the buses the way the sensor DSP sees
+ * them, which is not the AP's numbering. Downstream never describes the sensors
+ * in the AP device tree at all -- the DSP owns them at runtime -- so the bus has
+ * to be found by looking. Everything below is a bus ginkgo does not otherwise
+ * use: i2c1 is the speaker amp, i2c4 is the debug UART, i2c9 is the BT UART.
+ *
+ * Expected, from the registry:
+ *   0x68 bmi160/icm4x6xx (accel+gyro, IRQ gpio80)   0x0c ak0991x (mag)
+ *   0x28 sx932x (SAR, gpio126)                      0x39 tmd2725 (prox+ALS, gpio91)
+ *   0x47 stk3x3x (prox+ALS alt, gpio94)             0x76 bmp285 (baro)
+ */
+/*
+ * Sensor nodes, ready to place once the bus is identified.
+ *
+ * Values are from the SSC registry in the persist partition
+ * (/sensors/registry/registry/<part>_platform.config) and the fitted parts are
+ * confirmed by stock Android's own sensor service:
+ *
+ *   icm4x6xx  accel+gyro  0x68  dri_irq gpio80  400 kHz  -> inv_icm42600_i2c
+ *   ak0991x   magnetometer 0x0c                          -> ak8975 family
+ *   stk3x3x   prox + ALS  0x47  dri_irq gpio94           -> stk3310 (stk3335)
+ *
+ * The registry's bus_instance (7 for the IMU/mag, 9 for prox/ALS) is the sensor
+ * DSP's own numbering, NOT the SE index -- its "9" would be 4c90000, which on
+ * this phone is the Bluetooth UART. Candidates after eliminating se1/se3/se4
+ * (amps, NFC node, tas2563) and se9 (BT): i2c0, i2c2, i2c5, i2c6, i2c7, i2c8.
+ *
+ * Move each node under the bus that ACKs its address, then delete this comment.
+ * Do not attach them speculatively: probing an empty GENI SE wedges the CPU
+ * rather than returning -ENXIO.
+ *
+ *	imu@68 {
+ *		compatible = "invensense,icm42605";	// confirm via WHO_AM_I
+ *		reg = <0x68>;
+ *		interrupt-parent = <&tlmm>;
+ *		interrupts = <80 IRQ_TYPE_EDGE_RISING>;
+ *		vdd-supply = <&pm6125_l9>;		// sensor_vddio, confirm rail
+ *		vddio-supply = <&pm6125_l9>;
+ *	};
+ *
+ *	magnetometer@c {
+ *		compatible = "asahi-kasei,ak09918";	// confirm variant
+ *		reg = <0x0c>;
+ *	};
+ *
+ *	light-sensor@47 {
+ *		compatible = "sensortek,stk3335";
+ *		reg = <0x47>;
+ *		interrupt-parent = <&tlmm>;
+ *		interrupts = <94 IRQ_TYPE_EDGE_FALLING>;
+ *	};
+ */
+/*
+ * ONE bus at a time. Enabling several unused SEs wedges a CPU during boot --
+ * observed with no scanning at all, just status="okay" on i2c0/2/5/6/7/8:
+ * rcu_preempt stall, CPU unresponsive to NMI. So the GENI probe itself hangs
+ * on an SE this board does not power or pin, not our probing. Uncomment
+ * exactly one candidate per boot.
+ */
+
 &qupv3_id_0 {
 	status = "okay";
 };
@@ -555,6 +617,63 @@
  * QUP0 SE1 (downstream qupv3_se1_i2c, i2c@4a84000). Carries the loudspeaker
  * amplifier only.
  */
+/*
+ * Camera. SM6125 is sdm660-class CAMSS (VFE 4.8 + ISPIF) -- see MAINLINING.md
+ * entry 98. No sensor nodes yet: this is enabled to prove the CAMSS block
+ * probes and registers its subdevs. CCI is the sensor-control I2C master and is
+ * its own hardware, unrelated to the GENI serial engines.
+ */
+/*
+ * Camera sensor rails. ginkgo's dtbo overlay switches AVDD and DVDD with plain
+ * TLMM GPIOs and takes IOVDD from pm6125 L12A -- the pm8008 camera PMIC that the
+ * reference design uses is explicitly DISABLED on this board (dtbo fragments
+ * 62/63), so no PMIC regulator driver is needed. See MAINLINING.md entry 100.
+ */
+/ {
+	cam_avdd: regulator-cam-avdd {
+		compatible = "regulator-fixed";
+		regulator-name = "cam_avdd";
+		regulator-min-microvolt = <2800000>;
+		regulator-max-microvolt = <2800000>;
+		regulator-enable-ramp-delay = <100>;
+		gpio = <&tlmm 131 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		regulator-always-on;   /* TEMP: so sensors ACK during an i2c scan */
+	};
+
+	cam_dvdd: regulator-cam-dvdd {
+		compatible = "regulator-fixed";
+		regulator-name = "cam_dvdd";
+		regulator-min-microvolt = <1200000>;
+		regulator-max-microvolt = <1200000>;
+		regulator-enable-ramp-delay = <100>;
+		gpio = <&tlmm 49 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		regulator-always-on;   /* TEMP: so sensors ACK during an i2c scan */
+	};
+};
+
+&camss {
+	status = "okay";
+
+	ports {
+		/* CSIPHY2 carries the sensor wired up below */
+		port@2 {
+			reg = <2>;
+
+			csiphy2_ep: endpoint {
+				clock-lanes = <7>;
+				data-lanes = <0 1 2 3>;
+				remote-endpoint = <&ov13858_ep>;
+			};
+		};
+	};
+};
+
+&cci {
+	status = "okay";
+};
+
 &i2c1 {
 	status = "okay";
 
@@ -1134,3 +1253,59 @@
 	status = "okay";
 };
 
+/*
+ * Rear sensor on CSIPHY2 (dtbo camera@2): MCLK gpio36, reset gpio42, IOVDD from
+ * pm6125 L12A, AVDD/DVDD from the GPIO regulators above. Ginkgo ships several
+ * sensors; ov8856 is the one with an upstream driver, so it is the first probe
+ * target. If the fitted part differs the driver reports the chip ID it read,
+ * which identifies it.
+ */
+&cci_i2c1 {
+	/*
+	 * Front camera, identified by chip ID: an address sweep with rails and
+	 * MCLK2 up ACKed 0x36 with id 0x00d855, which is OV13858's. 0x50/0x51/
+	 * 0x54 also ACK -- those are the three camera EEPROMs (see the eeprom0-2
+	 * nodes downstream), not sensors.
+	 *
+	 * ov13858 handles neither reset nor supplies, and on DT platforms
+	 * devm_v4l2_sensor_clk_get() deliberately does not call clk_set_rate(),
+	 * so the rate has to be pinned here -- the driver hard-rejects anything
+	 * that is not exactly 19.2 MHz. Reset is released by a gpio-hog on
+	 * tlmm 42 for the same reason.
+	 */
+	camera@36 {
+		compatible = "ovti,ov13858";
+		reg = <0x36>;
+
+		clocks = <&gcc GCC_CAMSS_MCLK2_CLK>;
+		clock-names = "xvclk";
+		clock-frequency = <19200000>;
+		assigned-clocks = <&gcc GCC_CAMSS_MCLK2_CLK>;
+		assigned-clock-rates = <19200000>;
+
+		pinctrl-0 = <&cam_mclk2_default>;
+		pinctrl-names = "default";
+
+		port {
+			ov13858_ep: endpoint {
+				data-lanes = <1 2 3 4>;
+				link-frequencies = /bits/ 64 <540000000 270000000>;
+				remote-endpoint = <&csiphy2_ep>;
+			};
+		};
+	};
+};
+
+&tlmm {
+	/*
+	 * CAM_RESET2 (from the downstream gpio-req-tbl). ov13858 has no
+	 * reset-gpios support, so hold the line de-asserted here; the sweep
+	 * that identified the part had reset released by ov8856's driver.
+	 */
+	cam-front-reset-hog {
+		gpio-hog;
+		gpios = <42 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "cam-front-reset";
+	};
+};

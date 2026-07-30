@@ -1655,6 +1655,11 @@ static void ov13858_free_controls(struct ov13858 *ov13858)
 	mutex_destroy(&ov13858->mutex);
 }
 
+static void ov13858_disable_clk(void *data)
+{
+	clk_disable_unprepare(data);
+}
+
 static int ov13858_probe(struct i2c_client *client)
 {
 	struct ov13858 *ov13858;
@@ -1677,6 +1682,22 @@ static int ov13858_probe(struct i2c_client *client)
 		return dev_err_probe(ov13858->dev, -EINVAL,
 				     "external clock %lu is not supported\n",
 				     freq);
+
+	/*
+	 * The clock is only fetched above, never enabled. On ACPI systems the
+	 * external clock is already running, but on DT platforms it is gated
+	 * until a driver asks for it, and the sensor cannot even be identified
+	 * over I2C without it.
+	 */
+	ret = clk_prepare_enable(ov13858->clk);
+	if (ret)
+		return dev_err_probe(ov13858->dev, ret,
+				     "failed to enable clock\n");
+
+	ret = devm_add_action_or_reset(ov13858->dev, ov13858_disable_clk,
+				       ov13858->clk);
+	if (ret)
+		return ret;
 
 	/* Initialize subdev */
 	v4l2_i2c_subdev_init(&ov13858->sd, client, &ov13858_subdev_ops);

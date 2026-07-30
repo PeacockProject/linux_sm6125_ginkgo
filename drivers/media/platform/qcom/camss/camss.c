@@ -5752,6 +5752,11 @@ static const struct of_device_id camss_dt_match[] = {
 	{ .compatible = "qcom,sdm660-camss", .data = &sdm660_resources },
 	{ .compatible = "qcom,sdm670-camss", .data = &sdm670_resources },
 	{ .compatible = "qcom,sdm845-camss", .data = &sdm845_resources },
+	/*
+	 * SM6125 is sdm660-class CAMSS -- VFE 4.8 with an ISPIF, not sm6150's
+	 * Titan. Same shape as sdm660: 3 CSIPHY, 4 CSID, 2 VFE, 1 ISPIF.
+	 */
+	{ .compatible = "qcom,sm6125-camss", .data = &sdm660_resources },
 	{ .compatible = "qcom,sm6150-camss", .data = &sm6150_resources },
 	{ .compatible = "qcom,sm6350-camss", .data = &sm6350_resources },
 	{ .compatible = "qcom,sm8250-camss", .data = &sm8250_resources },
