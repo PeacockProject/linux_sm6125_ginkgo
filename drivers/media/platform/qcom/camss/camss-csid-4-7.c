@@ -48,6 +48,21 @@ extern unsigned int camss_dbg_irq[5];
 
 static void csid_configure_stream(struct csid_device *csid, u8 enable)
 {
+	/*
+	 * The one measurement that matters: do packets actually reach the CSID?
+	 * Interrupt counts cannot answer it -- mainline never writes
+	 * CAMSS_CSID_IRQ_MASK, so only reset-done ever fires. These are the
+	 * block's own counters, offsets from the v3.5 vendor header.
+	 */
+	if (!enable && csid->base)
+		pr_err("CSIDDBG stop: pkts=%u ecc=%u crc=%u long_hdr=0x%08x short=0x%08x unmapped=0x%08x\n",
+		       readl_relaxed(csid->base + 0x98),
+		       readl_relaxed(csid->base + 0x9c),
+		       readl_relaxed(csid->base + 0xa0),
+		       readl_relaxed(csid->base + 0x7c),
+		       readl_relaxed(csid->base + 0x78),
+		       readl_relaxed(csid->base + 0x70));
+
 	struct csid_testgen_config *tg = &csid->testgen;
 	u32 sink_code = csid->fmt[MSM_CSID_PAD_SINK].code;
 	u32 src_code = csid->fmt[MSM_CSID_PAD_SRC].code;
@@ -117,6 +132,8 @@ static void csid_configure_stream(struct csid_device *csid, u8 enable)
 			 */
 			writel_relaxed(0x7f010800,
 				       csid->base + CAMSS_CSID_IRQ_MASK);
+			pr_err("CSIDDBG mask readback=0x%08x (wrote 0x7f010800)\n",
+			       readl_relaxed(csid->base + CAMSS_CSID_IRQ_MASK));
 		}
 
 		/* Config LUT */
