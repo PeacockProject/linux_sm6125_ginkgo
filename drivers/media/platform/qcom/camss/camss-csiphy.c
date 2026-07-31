@@ -152,17 +152,41 @@ static int csiphy_set_clock_rates(struct csiphy_device *csiphy)
 	for (i = 0; i < csiphy->nclocks; i++) {
 		struct camss_clock *clock = &csiphy->clock[i];
 
+		pr_err("CSIPHYDBG clk[%d] id=%d name='%s' rate_set=%d nfreqs=%d\n",
+		       i, csiphy->id, clock->name ? clock->name : "(null)",
+		       csiphy->rate_set[i], clock->nfreqs);
+
 		if (csiphy->rate_set[i]) {
 			u64 min_rate = link_freq / 4;
 			long round_rate;
 
 			camss_add_clock_margin(&min_rate);
 
-			for (j = 0; j < clock->nfreqs; j++)
-				if (min_rate < clock->freq[j])
+			pr_err("CSIPHYDBG rate: clk='%s' link_freq=%lld min_rate=%llu nfreqs=%d f0=%lu f1=%lu f2=%lu\n",
+			       clock->name ? clock->name : "?", link_freq,
+			       (unsigned long long)min_rate, clock->nfreqs,
+			       clock->nfreqs > 0 ? (unsigned long)clock->freq[0] : 0UL,
+			       clock->nfreqs > 1 ? (unsigned long)clock->freq[1] : 0UL,
+			       clock->nfreqs > 2 ? (unsigned long)clock->freq[2] : 0UL);
+
+			/*
+			 * LOCAL TEST: take the HIGHEST rate in the table, not
+			 * the lowest above min_rate.
+			 *
+			 * The lowest qualifying rate here is 100 MHz, a 10 ns
+			 * timer period, which yields settle_cnt=3 -- a settle
+			 * window of (3 + 6) * 10 = 90 ns. D-PHY wants
+			 * T_HS_SETTLE >= 85 ns + 6*UI, which at 540 Mbps
+			 * (UI ~1.85 ns) is ~96 ns, so the PHY samples before
+			 * the lanes have settled and never locks. A 200 MHz
+			 * timer gives 5 ns granularity and lands mid-spec.
+			 */
+			for (j = clock->nfreqs - 1; j > 0; j--)
+				if (clock->freq[j] && min_rate < clock->freq[j])
 					break;
 
 			if (j == clock->nfreqs) {
+				pr_err("CSIPHYDBG rate: BAILING, every freq too low\n");
 				dev_err(dev,
 					"Pixel clock is too high for CSIPHY\n");
 				return -EINVAL;
@@ -181,6 +205,14 @@ static int csiphy_set_clock_rates(struct csiphy_device *csiphy)
 			}
 
 			csiphy->timer_clk_rate = round_rate;
+
+			/* LOCAL DEBUG: a settle count of 3 says this rate is
+			 * far below the 100-269 MHz the resource table asks
+			 * for, which would stop the PHY ever locking.
+			 */
+			pr_err("CSIPHYDBG clk '%s': link_freq=%lld want=%lu round=%ld\n",
+			       clock->name ? clock->name : "?", link_freq,
+			       (unsigned long)clock->freq[j], round_rate);
 
 			ret = clk_set_rate(clock->clk, csiphy->timer_clk_rate);
 			if (ret < 0) {

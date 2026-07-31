@@ -1023,6 +1023,16 @@ static u8 csiphy_settle_cnt_calc(s64 link_freq, u32 timer_clk_rate)
 	timer_period = div_u64(1000000000000LL, timer_clk_rate);
 	settle_cnt = t_hs_settle / timer_period - 6;
 
+	/*
+	 * LOCAL TEST: the computed window is ~93 ns regardless of timer rate,
+	 * and D-PHY wants T_HS_SETTLE >= 85 ns + 6*UI (~96 ns at 540 Mbps), so
+	 * this sits just under the floor. Push it to roughly mid-spec and see
+	 * whether the PHY starts locking.
+	 */
+	settle_cnt += 10;
+	pr_err("CSIPHYDBG settle: bumped to %u (window ~%llu ns)\n",
+	       settle_cnt, (u64)(settle_cnt + 6) * timer_period);
+
 	return settle_cnt;
 }
 
