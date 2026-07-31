@@ -57,6 +57,27 @@ static int vfe_disable_output(struct vfe_line *line)
 			"IRQ counts: csiphy=%u csid=%u ispif=%u vfe=%u\n",
 			camss_dbg_irq[0], camss_dbg_irq[1],
 			camss_dbg_irq[2], camss_dbg_irq[3]);
+		{
+			/*
+			 * The CSID interrupt count says nothing: mainline
+			 * defines CAMSS_CSID_IRQ_MASK and never writes it, so
+			 * only the reset-done interrupt ever fires, on working
+			 * hardware too. Read the packet counters directly
+			 * instead -- offsets from the v3.5 vendor header.
+			 */
+			void __iomem *b = vfe->camss->csid[0].base;
+
+			if (b)
+				dev_err(vfe->camss->dev,
+					"CSID0: pkts_rcvd=%u ecc=%u crc=%u "
+					"long_hdr=0x%08x short_pkt=0x%08x unmapped_hdr=0x%08x\n",
+					readl_relaxed(b + 0x98),
+					readl_relaxed(b + 0x9c),
+					readl_relaxed(b + 0xa0),
+					readl_relaxed(b + 0x7c),
+					readl_relaxed(b + 0x78),
+					readl_relaxed(b + 0x70));
+		}
 
 	spin_lock_irqsave(&vfe->output_lock, flags);
 	for (i = 0; i < output->wm_num; i++)

@@ -971,6 +971,30 @@ static irqreturn_t csiphy_isr(int irq, void *dev)
 	struct csiphy_device_regs *regs = csiphy->regs;
 	int i;
 
+	{
+		/*
+		 * LOCAL DEBUG: report what the PHY is actually complaining
+		 * about. Rate limited hard -- one capture produced >10000 of
+		 * these, and flooding the log would push the report out of the
+		 * ring buffer.
+		 */
+		static int dumped;
+		u8 st[11];
+		int j;
+
+		for (j = 0; j < 11; j++)
+			st[j] = readl_relaxed(csiphy->base +
+				CSIPHY_3PH_CMN_CSI_COMMON_STATUSn(regs->offset,
+					regs->common_status_offset, j));
+
+		if (dumped < 6) {
+			dumped++;
+			pr_err("CSIPHYDBG status: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
+			       st[0], st[1], st[2], st[3], st[4], st[5],
+			       st[6], st[7], st[8], st[9], st[10]);
+		}
+	}
+
 	for (i = 0; i < 11; i++) {
 		int c = i + 22;
 		u8 val = readl_relaxed(csiphy->base +
@@ -1023,15 +1047,6 @@ static u8 csiphy_settle_cnt_calc(s64 link_freq, u32 timer_clk_rate)
 	timer_period = div_u64(1000000000000LL, timer_clk_rate);
 	settle_cnt = t_hs_settle / timer_period - 6;
 
-	/*
-	 * LOCAL TEST: the computed window is ~93 ns regardless of timer rate,
-	 * and D-PHY wants T_HS_SETTLE >= 85 ns + 6*UI (~96 ns at 540 Mbps), so
-	 * this sits just under the floor. Push it to roughly mid-spec and see
-	 * whether the PHY starts locking.
-	 */
-	settle_cnt += 10;
-	pr_err("CSIPHYDBG settle: bumped to %u (window ~%llu ns)\n",
-	       settle_cnt, (u64)(settle_cnt + 6) * timer_period);
 
 	return settle_cnt;
 }
@@ -1201,9 +1216,16 @@ static void csiphy_lanes_enable(struct csiphy_device *csiphy,
 	writel_relaxed(val, csiphy->base +
 		       CSIPHY_3PH_CMN_CSI_COMMON_CTRLn(regs->offset, 6));
 
-	val = 0x02;
-	writel_relaxed(val, csiphy->base +
-		       CSIPHY_3PH_CMN_CSI_COMMON_CTRLn(regs->offset, 7));
+	/*
+	 * cmn_ctrl7. The v3.5 vendor driver's DPHY path never writes this, and
+	 * 0x02 is the value it uses only in combo mode (0x06 non-combo), so on
+	 * this PHY revision leave it at its reset value.
+	 */
+	if (csiphy->camss->res->version != CAMSS_660) {
+		val = 0x02;
+		writel_relaxed(val, csiphy->base +
+			       CSIPHY_3PH_CMN_CSI_COMMON_CTRLn(regs->offset, 7));
+	}
 
 	val = 0x00;
 	writel_relaxed(val, csiphy->base +
@@ -1214,10 +1236,30 @@ static void csiphy_lanes_enable(struct csiphy_device *csiphy,
 	else
 		csiphy_gen1_config_lanes(csiphy, cfg, settle_cnt);
 
-	/* IRQ_MASK registers - disable all interrupts */
-	for (i = 11; i < 22; i++) {
-		writel_relaxed(0, csiphy->base +
-			       CSIPHY_3PH_CMN_CSI_COMMON_CTRLn(regs->offset, i));
+	/*
+	 * IRQ_MASK registers.
+	 *
+	 * Mainline zeroes all eleven, i.e. masks every CSIPHY interrupt source.
+	 * The v3.5 vendor driver enables essentially all of them
+	 * (msm_csiphy_cphy_irq_config), which is why this PHY reported nothing
+	 * at all here -- not even error interrupts -- and looked dead when it
+	 * may simply have had no way to speak. Masking cannot stop data
+	 * reaching the CSID, so this is for visibility, not a fix in itself.
+	 */
+	if (csiphy->camss->res->version == CAMSS_660) {
+		static const u8 irq_mask_660[11] = {
+			0xff, 0xff, 0xfb, 0xff, 0x7f, 0xff,
+			0xff, 0xef, 0xff, 0xff, 0xff,
+		};
+
+		for (i = 11; i < 22; i++)
+			writel_relaxed(irq_mask_660[i - 11], csiphy->base +
+				       CSIPHY_3PH_CMN_CSI_COMMON_CTRLn(regs->offset, i));
+	} else {
+		for (i = 11; i < 22; i++) {
+			writel_relaxed(0, csiphy->base +
+				       CSIPHY_3PH_CMN_CSI_COMMON_CTRLn(regs->offset, i));
+		}
 	}
 }
 

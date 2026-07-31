@@ -106,6 +106,17 @@ static void csid_configure_stream(struct csid_device *csid, u8 enable)
 			val |= 0x9;
 
 			writel_relaxed(val, csid->base + CAMSS_CSID_CORE_CTRL_1);
+
+			/*
+			 * Unmask the CSID interrupts. Mainline defines
+			 * CAMSS_CSID_IRQ_MASK and never writes it, so nothing
+			 * but reset-done is ever reported and the block looks
+			 * inert no matter what the hardware is doing -- which
+			 * is exactly how this bring-up was misread. The vendor
+			 * driver programs 0x7f010800 for this revision.
+			 */
+			writel_relaxed(0x7f010800,
+				       csid->base + CAMSS_CSID_IRQ_MASK);
 		}
 
 		/* Config LUT */
