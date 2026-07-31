@@ -17,6 +17,9 @@
 #include "camss-vfe.h"
 #include "camss-vfe-gen1.h"
 
+extern unsigned int camss_dbg_irq[5];
+
+
 #define VFE_0_GLOBAL_RESET_CMD		0x018
 #define VFE_0_GLOBAL_RESET_CMD_CORE	BIT(0)
 #define VFE_0_GLOBAL_RESET_CMD_CAMIF	BIT(1)
@@ -965,6 +968,7 @@ static int vfe_camif_wait_for_stop(struct vfe_device *vfe, struct device *dev)
  */
 static irqreturn_t vfe_isr(int irq, void *dev)
 {
+	camss_dbg_irq[3]++;
 	struct vfe_device *vfe = dev;
 	u32 value0, value1;
 	int i, j;

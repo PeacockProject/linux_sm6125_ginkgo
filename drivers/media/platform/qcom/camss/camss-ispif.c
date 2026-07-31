@@ -23,6 +23,9 @@
 #include "camss-ispif.h"
 #include "camss.h"
 
+extern unsigned int camss_dbg_irq[5];
+
+
 #define MSM_ISPIF_NAME "msm_ispif"
 
 #define ISPIF_RST_CMD_0			0x008
@@ -160,6 +163,7 @@ static const u32 ispif_formats_8x96[] = {
  */
 static irqreturn_t ispif_isr_8x96(int irq, void *dev)
 {
+	camss_dbg_irq[2]++;
 	struct ispif_device *ispif = dev;
 	struct camss *camss = ispif->camss;
 	u32 value0, value1, value2, value3, value4, value5;
@@ -296,10 +300,12 @@ static int ispif_vfe_reset(struct ispif_device *ispif, u8 vfe_id)
 		ISPIF_RST_CMD_0_RDI_OUTPUT_1_MISR_RST |
 		ISPIF_RST_CMD_0_RDI_OUTPUT_2_MISR_RST;
 
+	pr_err("ISPIFDBG 8: writing ISPIF_RST_CMD_%d\n", vfe_id == 1 ? 1 : 0);
 	if (vfe_id == 1)
 		writel_relaxed(val, ispif->base + ISPIF_RST_CMD_1);
 	else
 		writel_relaxed(val, ispif->base + ISPIF_RST_CMD_0);
+	pr_err("ISPIFDBG 9: write returned, waiting for reset irq\n");
 
 	time = wait_for_completion_timeout(&ispif->reset_complete[vfe_id],
 		msecs_to_jiffies(ISPIF_RESET_TIMEOUT_MS));
@@ -323,20 +329,24 @@ static int ispif_reset(struct ispif_device *ispif, u8 vfe_id)
 	struct camss *camss = ispif->camss;
 	int ret;
 
+	pr_err("ISPIFDBG 4: pm_domain_on VFE0\n");
 	ret = camss_pm_domain_on(camss, PM_DOMAIN_VFE0);
 	if (ret < 0)
 		return ret;
 
+	pr_err("ISPIFDBG 5: pm_domain_on VFE1\n");
 	ret = camss_pm_domain_on(camss, PM_DOMAIN_VFE1);
 	if (ret < 0)
 		return ret;
 
+	pr_err("ISPIFDBG 6: enable %d reset clocks\n", ispif->nclocks_for_reset);
 	ret = camss_enable_clocks(ispif->nclocks_for_reset,
 				  ispif->clock_for_reset,
 				  camss->dev);
 	if (ret < 0)
 		return ret;
 
+	pr_err("ISPIFDBG 7: about to touch ISPIF registers\n");
 	ret = ispif_vfe_reset(ispif, vfe_id);
 	if (ret)
 		dev_dbg(camss->dev, "ISPIF Reset failed\n");
@@ -372,16 +382,19 @@ static int ispif_set_power(struct v4l2_subdev *sd, int on)
 			goto exit;
 		}
 
+		pr_err("ISPIFDBG 1: pm_runtime_resume_and_get\n");
 		ret = pm_runtime_resume_and_get(dev);
 		if (ret < 0)
 			goto exit;
 
+		pr_err("ISPIFDBG 2: enable %d ispif clocks\n", ispif->nclocks);
 		ret = camss_enable_clocks(ispif->nclocks, ispif->clock, dev);
 		if (ret < 0) {
 			pm_runtime_put_sync(dev);
 			goto exit;
 		}
 
+		pr_err("ISPIFDBG 3: clocks on, reset vfe_id=%d\n", line->vfe_id);
 		ret = ispif_reset(ispif, line->vfe_id);
 		if (ret < 0) {
 			pm_runtime_put_sync(dev);

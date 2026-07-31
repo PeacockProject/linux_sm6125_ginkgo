@@ -8,6 +8,7 @@
  * Copyright (C) 2015-2018 Linaro Ltd.
  */
 #include <linux/clk.h>
+#include <linux/init.h>
 #include <linux/interconnect.h>
 #include <linux/media-bus-format.h>
 #include <linux/media.h>
@@ -31,6 +32,14 @@
 
 #define CAMSS_CLOCK_MARGIN_NUMERATOR 105
 #define CAMSS_CLOCK_MARGIN_DENOMINATOR 100
+
+/*
+ * LOCAL DEBUG: count interrupts at each stage of the receive path. The sensor
+ * is confirmed transmitting (MAINLINING.md entry 105) but the VFE never sees
+ * SOF, so the question is which block stops seeing data. Printed from the VFE
+ * sof-timeout path, where everything is still powered.
+ */
+unsigned int camss_dbg_irq[5];   /* csiphy, csid, ispif, vfe, unused */
 
 static const struct parent_dev_ops vfe_parent_dev_ops;
 
@@ -5392,10 +5401,20 @@ static int camss_probe(struct platform_device *pdev)
 	 * path (downstream has qcom,ispif-v3.0), and the VFE never sees SOF
 	 * without it.
 	 */
+	/*
+	 * LOCAL DEBUG: CAMSS_660 is gated on camss_ispif=1 on the kernel
+	 * cmdline so one image can be booted both ways. Enabling ISPIF makes
+	 * link setup power the block up, and if that sequence is wrong the
+	 * register access hangs the CPU outright -- recovering the phone then
+	 * needs a physical key combo, so being able to A/B it without a
+	 * reflash is worth the ugliness. Drop the flag once the sequence is
+	 * understood.
+	 */
 	if (camss->res->version == CAMSS_8x16 ||
 	    camss->res->version == CAMSS_8x39 ||
 	    camss->res->version == CAMSS_8x53 ||
-	    camss->res->version == CAMSS_660 ||
+	    (camss->res->version == CAMSS_660 &&
+	     strstr(boot_command_line, "camss_ispif=1")) ||
 	    camss->res->version == CAMSS_8x96) {
 		camss->ispif = devm_kcalloc(dev, 1, sizeof(*camss->ispif), GFP_KERNEL);
 		if (!camss->ispif)

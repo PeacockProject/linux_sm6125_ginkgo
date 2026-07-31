@@ -15,6 +15,9 @@
 #include <linux/interrupt.h>
 #include <linux/io.h>
 
+extern unsigned int camss_dbg_irq[5];
+
+
 #define CSIPHY_3PH_LNn_CFG1(n)			(0x000 + 0x100 * (n))
 #define CSIPHY_3PH_LNn_CFG1_SWI_REC_DLY_PRG	(BIT(7) | BIT(6))
 #define CSIPHY_3PH_LNn_CFG2(n)			(0x004 + 0x100 * (n))
@@ -963,6 +966,7 @@ static void csiphy_reset(struct csiphy_device *csiphy)
 
 static irqreturn_t csiphy_isr(int irq, void *dev)
 {
+	camss_dbg_irq[0]++;
 	struct csiphy_device *csiphy = dev;
 	struct csiphy_device_regs *regs = csiphy->regs;
 	int i;
@@ -1027,6 +1031,22 @@ static void csiphy_gen1_config_lanes(struct csiphy_device *csiphy,
 				     u8 settle_cnt)
 {
 	struct csiphy_lanes_cfg *c = &cfg->csi2->lane_cfg;
+
+	/*
+	 * LOCAL DEBUG: the sensor is confirmed transmitting but no packet ever
+	 * reaches the CSID, and ginkgo keeps its CSI lane configuration in
+	 * userspace -- so the lane count and mapping here are an assumption.
+	 * Print what was actually parsed, plus the timing derived from it.
+	 */
+	{
+		int k;
+
+		pr_err("CSIPHYDBG lanes: num_data=%d clk_pos=%d settle_cnt=%u\n",
+		       c->num_data, c->clk.pos, settle_cnt);
+		for (k = 0; k < c->num_data; k++)
+			pr_err("CSIPHYDBG   data lane %d: pos=%d pol=%d\n",
+			       k, c->data[k].pos, c->data[k].pol);
+	}
 	int i, l = 0;
 	u8 val;
 

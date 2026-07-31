@@ -16,6 +16,9 @@
 #include "camss-csid-gen1.h"
 #include "camss.h"
 
+extern unsigned int camss_dbg_irq[5];
+
+
 #define CAMSS_CSID_CORE_CTRL_0		0x004
 #define CAMSS_CSID_CORE_CTRL_1		0x008
 #define CAMSS_CSID_RST_CMD		0x010
@@ -159,6 +162,7 @@ static int csid_configure_testgen_pattern(struct csid_device *csid, s32 val)
  */
 static irqreturn_t csid_isr(int irq, void *dev)
 {
+	camss_dbg_irq[1]++;
 	struct csid_device *csid = dev;
 	u32 value;
 

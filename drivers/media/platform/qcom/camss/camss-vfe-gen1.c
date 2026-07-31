@@ -11,6 +11,9 @@
 #include "camss-vfe.h"
 #include "camss-vfe-gen1.h"
 
+extern unsigned int camss_dbg_irq[5];
+
+
 /* Max number of frame drop updates per frame */
 #define VFE_FRAME_DROP_UPDATES 2
 #define VFE_NEXT_SOF_MS 500
@@ -50,6 +53,10 @@ static int vfe_disable_output(struct vfe_line *line)
 	time = wait_for_completion_timeout(&output->sof, msecs_to_jiffies(VFE_NEXT_SOF_MS));
 	if (!time)
 		dev_err(vfe->camss->dev, "VFE sof timeout\n");
+		dev_err(vfe->camss->dev,
+			"IRQ counts: csiphy=%u csid=%u ispif=%u vfe=%u\n",
+			camss_dbg_irq[0], camss_dbg_irq[1],
+			camss_dbg_irq[2], camss_dbg_irq[3]);
 
 	spin_lock_irqsave(&vfe->output_lock, flags);
 	for (i = 0; i < output->wm_num; i++)
