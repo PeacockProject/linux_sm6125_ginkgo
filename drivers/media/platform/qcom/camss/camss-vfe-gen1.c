@@ -53,10 +53,32 @@ static int vfe_disable_output(struct vfe_line *line)
 	time = wait_for_completion_timeout(&output->sof, msecs_to_jiffies(VFE_NEXT_SOF_MS));
 	if (!time)
 		dev_err(vfe->camss->dev, "VFE sof timeout\n");
+
+	{
 		dev_err(vfe->camss->dev,
 			"IRQ counts: csiphy=%u csid=%u ispif=%u vfe=%u\n",
 			camss_dbg_irq[0], camss_dbg_irq[1],
 			camss_dbg_irq[2], camss_dbg_irq[3]);
+		/*
+		 * VFE side of the same question. Raw offsets: these live in
+		 * camss-vfe-4-8.c and this is the generic stop path, but the
+		 * block being interrogated is the 4.8. RDI_CFG carries the
+		 * enable, the stream select and the CID select, so it says
+		 * whether the VFE was ever told to listen to this RDI at all.
+		 */
+		dev_err(vfe->camss->dev,
+			"VFEDBG line=%d rdi_cfg0=0x%08x rdi_cfg1=0x%08x rdi_cfg2=0x%08x\n",
+			line->id,
+			readl_relaxed(vfe->base + 0x46c),
+			readl_relaxed(vfe->base + 0x470),
+			readl_relaxed(vfe->base + 0x474));
+		dev_err(vfe->camss->dev,
+			"VFEDBG irq_mask0=0x%08x irq_mask1=0x%08x status0=0x%08x status1=0x%08x bus_cfg=0x%08x\n",
+			readl_relaxed(vfe->base + 0x05c),
+			readl_relaxed(vfe->base + 0x060),
+			readl_relaxed(vfe->base + 0x06c),
+			readl_relaxed(vfe->base + 0x070),
+			readl_relaxed(vfe->base + 0x084));
 		{
 			/*
 			 * The CSID interrupt count says nothing: mainline
@@ -78,6 +100,7 @@ static int vfe_disable_output(struct vfe_line *line)
 					readl_relaxed(b + 0x78),
 					readl_relaxed(b + 0x70));
 		}
+	}
 
 	spin_lock_irqsave(&vfe->output_lock, flags);
 	for (i = 0; i < output->wm_num; i++)

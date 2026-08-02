@@ -1032,6 +1032,14 @@ struct ov13858 {
 	struct device *dev;
 	struct clk *clk;
 
+	/*
+	 * LOCAL DEBUG: bound only to hold MCLK up for a sensor that has no
+	 * driver, not an actual ov13858. Set when the identity check was
+	 * skipped, so the real front sensor -- which matches -- still probes
+	 * normally with ov13858.skip_id_check=1 on the command line.
+	 */
+	bool is_shim;
+
 	struct v4l2_subdev sd;
 	struct media_pad pad;
 
@@ -1493,6 +1501,9 @@ err_unlock:
 }
 
 /* Verify chip ID */
+static int ov13858_skip_id_check;
+module_param_named(skip_id_check, ov13858_skip_id_check, int, 0644);
+
 static int ov13858_identify_module(struct ov13858 *ov13858)
 {
 	int ret;
@@ -1500,12 +1511,36 @@ static int ov13858_identify_module(struct ov13858 *ov13858)
 
 	ret = ov13858_read_reg(ov13858, OV13858_REG_CHIP_ID,
 			       OV13858_REG_VALUE_24BIT, &val);
-	if (ret)
+	if (ret) {
+		if (ov13858_skip_id_check) {
+			dev_err(ov13858->dev,
+				"LOCAL DEBUG: id read failed (%d), continuing to hold the clock up\n",
+				ret);
+			ov13858->is_shim = true;
+			return 0;
+		}
 		return ret;
+	}
 
 	if (val != OV13858_CHIP_ID) {
 		dev_err(ov13858->dev, "chip id mismatch: %x!=%x\n",
 			OV13858_CHIP_ID, val);
+		/*
+		 * LOCAL DEBUG: ginkgo's rear sensors have no mainline driver
+		 * and their I2C addresses are not in any device tree -- they
+		 * live in the vendor HAL. They will not answer at all until
+		 * their external clock is running, and nothing enables that
+		 * clock without a driver bound. Binding this one with the
+		 * identity check disabled is a way to hold MCLK up long
+		 * enough to find out what is actually on the bus.
+		 */
+		if (ov13858_skip_id_check) {
+			dev_err(ov13858->dev,
+				"LOCAL DEBUG: continuing anyway, read 0x%06x\n",
+				val);
+			ov13858->is_shim = true;
+			return 0;
+		}
 		return -EIO;
 	}
 
@@ -1678,7 +1713,7 @@ static int ov13858_probe(struct i2c_client *client)
 				     "failed to get clock\n");
 
 	freq = clk_get_rate(ov13858->clk);
-	if (freq != 19200000)
+	if (freq != 19200000 && !ov13858_skip_id_check)
 		return dev_err_probe(ov13858->dev, -EINVAL,
 				     "external clock %lu is not supported\n",
 				     freq);
@@ -1704,6 +1739,20 @@ static int ov13858_probe(struct i2c_client *client)
 
 	/* Check module identity */
 	ret = ov13858_identify_module(ov13858);
+	if (!ret && ov13858->is_shim) {
+		/*
+		 * LOCAL DEBUG: stop here when acting as a clock shim. The
+		 * point of binding at a placeholder address is to hold MCLK
+		 * up so an unknown sensor can be probed on the bus, and the
+		 * node has no port -- so v4l2_async_register_subdev_sensor()
+		 * below fails, probe unwinds, and devm switches the clock
+		 * straight back off. Returning here keeps the device bound
+		 * and the clock running, which is the whole job.
+		 */
+		dev_err(ov13858->dev,
+			"LOCAL DEBUG: bound as a clock shim, MCLK held on\n");
+		return 0;
+	}
 	if (ret) {
 		dev_err(ov13858->dev, "failed to find sensor: %d\n", ret);
 		return ret;

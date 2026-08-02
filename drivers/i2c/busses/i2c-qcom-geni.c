@@ -108,6 +108,8 @@ struct geni_i2c_dev {
 	int cur_rd;
 	spinlock_t lock;
 	struct clk *core_clk;
+	/* protocol check + firmware load are deferred to first resume */
+	bool se_init_done;
 	u32 clk_freq_out;
 	const struct geni_i2c_clk_fld *clk_fld;
 	void *dma_buf;
@@ -1082,17 +1084,24 @@ static int geni_i2c_probe(struct platform_device *pdev)
 		dev_err_probe(dev, ret, "Error turning on resources\n");
 		goto err_clk;
 	}
-	proto = geni_se_read_proto(&gi2c->se);
-	if (proto == GENI_SE_INVALID_PROTO) {
-		ret = geni_load_se_firmware(&gi2c->se, GENI_SE_I2C);
-		if (ret) {
-			dev_err_probe(dev, ret, "i2c firmware load failed ret: %d\n", ret);
-			goto err_resources;
-		}
-	} else if (proto != GENI_SE_I2C) {
-		ret = dev_err_probe(dev, -ENXIO, "Invalid proto %d\n", proto);
-		goto err_resources;
-	}
+
+	/*
+	 * Do NOT touch the serial engine here.
+	 *
+	 * A GENI SE has no protocol until firmware is programmed into it, and a
+	 * bootloader programs only the SEs it uses itself. On an SE it skipped,
+	 * reading GENI_FW_REVISION_RO does not complete -- the CPU parks in the
+	 * read and the machine dies with an rcu stall and no diagnostic. Merely
+	 * marking such a bus status="okay" in DT is enough to kill the boot.
+	 *
+	 * So defer the protocol check (and the firmware load it gates) to the
+	 * first runtime resume, which only happens once something actually
+	 * transfers. An unused bus then costs nothing and stays harmless. This
+	 * matches every other geni driver: spi-geni-qcom reads the proto in
+	 * prepare_transfer_hardware() after pm_runtime_get_sync(), and
+	 * qcom_geni_serial reads it in port_setup() on open.
+	 */
+	gi2c->se_init_done = false;
 
 	if (desc && desc->no_dma_support) {
 		fifo_disable = false;
@@ -1221,6 +1230,23 @@ static int __maybe_unused geni_i2c_runtime_resume(struct device *dev)
 	ret = geni_se_resources_on(&gi2c->se);
 	if (ret)
 		goto out_clk_disable;
+
+	if (!gi2c->se_init_done) {
+		int proto = geni_se_read_proto(&gi2c->se);
+
+		if (proto == GENI_SE_INVALID_PROTO) {
+			ret = geni_load_se_firmware(&gi2c->se, GENI_SE_I2C);
+			if (ret) {
+				dev_err(dev, "i2c firmware load failed: %d\n", ret);
+				goto out_clk_disable;
+			}
+		} else if (proto != GENI_SE_I2C) {
+			dev_err(dev, "Invalid proto %d\n", proto);
+			ret = -ENXIO;
+			goto out_clk_disable;
+		}
+		gi2c->se_init_done = true;
+	}
 
 	enable_irq(gi2c->irq);
 

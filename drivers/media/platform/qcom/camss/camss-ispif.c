@@ -24,6 +24,7 @@
 #include "camss.h"
 
 extern unsigned int camss_dbg_irq[5];
+extern unsigned int camss_dbg_ispif_sts[3];
 
 
 #define MSM_ISPIF_NAME "msm_ispif"
@@ -174,6 +175,10 @@ static irqreturn_t ispif_isr_8x96(int irq, void *dev)
 	value3 = readl_relaxed(ispif->base + ISPIF_VFE_m_IRQ_STATUS_0(1));
 	value4 = readl_relaxed(ispif->base + ISPIF_VFE_m_IRQ_STATUS_1(1));
 	value5 = readl_relaxed(ispif->base + ISPIF_VFE_m_IRQ_STATUS_2(1));
+
+	camss_dbg_ispif_sts[0] |= value0;
+	camss_dbg_ispif_sts[1] |= value1;
+	camss_dbg_ispif_sts[2] |= value2;
 
 	writel_relaxed(value0, ispif->base + ISPIF_VFE_m_IRQ_CLEAR_0(0));
 	writel_relaxed(value1, ispif->base + ISPIF_VFE_m_IRQ_CLEAR_1(0));
@@ -851,6 +856,33 @@ static int ispif_set_stream(struct v4l2_subdev *sd, int enable)
 		ispif_set_intf_cmd(ispif, CMD_ENABLE_FRAME_BOUNDARY,
 				   intf, vfe, vc);
 	} else {
+		/*
+		 * LOCAL DEBUG: what the ISPIF saw while it was streaming. The
+		 * RDI0 field of status_0 (mask 0x03ffe000) carries SOF, and a
+		 * SOF here means the CSID handed over a frame boundary -- the
+		 * next link in the chain after the CSID packet counter.
+		 */
+		pr_err("ISPIFDBG stop: intf=%d csid=%d vfe=%d sts0=0x%08x sts1=0x%08x sts2=0x%08x irqs=%u\n",
+		       intf, csid, vfe, camss_dbg_ispif_sts[0],
+		       camss_dbg_ispif_sts[1], camss_dbg_ispif_sts[2],
+		       camss_dbg_irq[2]);
+		/*
+		 * The routing registers, read back rather than assumed: the
+		 * RDI clk mux picks which CSID clocks this VFE's RDI, and
+		 * VFE_m_CTRL_0/1 plus the intf status are what actually gate
+		 * the handover. A frame reaching the ISPIF and stopping there
+		 * is either a routing or an enable problem, and these three
+		 * distinguish them.
+		 */
+		pr_err("ISPIFDBG stop: rdi_mux=0x%08x pix_mux=0x%08x ctrl0=0x%08x intf_sts=0x%08x\n",
+		       ispif->base_clk_mux ?
+			readl_relaxed(ispif->base_clk_mux + CSI_RDI_CLK_MUX_SEL) : ~0u,
+		       ispif->base_clk_mux ?
+			readl_relaxed(ispif->base_clk_mux + CSI_PIX_CLK_MUX_SEL) : ~0u,
+		       readl_relaxed(ispif->base + ISPIF_VFE_m_CTRL_0(vfe)),
+		       readl_relaxed(ispif->base +
+				     ISPIF_VFE_m_RDI_INTF_n_STATUS(vfe, 0)));
+
 		mutex_lock(&ispif->config_lock);
 		ispif_set_intf_cmd(ispif, CMD_DISABLE_FRAME_BOUNDARY,
 				   intf, vfe, vc);

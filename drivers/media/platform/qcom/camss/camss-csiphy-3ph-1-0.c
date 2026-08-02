@@ -14,8 +14,31 @@
 #include <linux/delay.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
+#include <linux/moduleparam.h>
 
 extern unsigned int camss_dbg_irq[5];
+extern unsigned int camss_dbg_phy_sts[11];
+
+/*
+ * LOCAL DEBUG: knobs for the receive-path bring-up.
+ *
+ * Every remaining hypothesis about why no packet reaches the CSID needs a
+ * different register value, and this board takes a flash and a manual fastboot
+ * trip per kernel. These make the candidates settable at runtime, so one boot
+ * can sweep them all instead of one boot answering one question.
+ *
+ *   settle_override  D-PHY T_HS_SETTLE count. <0 keeps the computed value.
+ *                    Computed is 19 (92.8 ns); the legal window for this link
+ *                    rate is [96.1, 163.5] ns, i.e. 20..34, mid-window 29.
+ *   misc1_data_lanes Write LNn_MISC1 for the data lanes too. Mainline only
+ *                    ever writes it for the clock lane, leaving the data lanes
+ *                    at their reset value; the vendor driver clears them.
+ */
+static int csiphy_settle_override = -1;
+module_param_named(settle_override, csiphy_settle_override, int, 0644);
+
+static int csiphy_misc1_data_lanes;
+module_param_named(misc1_data_lanes, csiphy_misc1_data_lanes, int, 0644);
 
 
 #define CSIPHY_3PH_LNn_CFG1(n)			(0x000 + 0x100 * (n))
@@ -971,35 +994,18 @@ static irqreturn_t csiphy_isr(int irq, void *dev)
 	struct csiphy_device_regs *regs = csiphy->regs;
 	int i;
 
-	{
-		/*
-		 * LOCAL DEBUG: report what the PHY is actually complaining
-		 * about. Rate limited hard -- one capture produced >10000 of
-		 * these, and flooding the log would push the report out of the
-		 * ring buffer.
-		 */
-		static int dumped;
-		u8 st[11];
-		int j;
-
-		for (j = 0; j < 11; j++)
-			st[j] = readl_relaxed(csiphy->base +
-				CSIPHY_3PH_CMN_CSI_COMMON_STATUSn(regs->offset,
-					regs->common_status_offset, j));
-
-		if (dumped < 6) {
-			dumped++;
-			pr_err("CSIPHYDBG status: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
-			       st[0], st[1], st[2], st[3], st[4], st[5],
-			       st[6], st[7], st[8], st[9], st[10]);
-		}
-	}
-
 	for (i = 0; i < 11; i++) {
 		int c = i + 22;
 		u8 val = readl_relaxed(csiphy->base +
 			CSIPHY_3PH_CMN_CSI_COMMON_STATUSn(regs->offset,
 							  regs->common_status_offset, i));
+
+		/*
+		 * LOCAL DEBUG: keep every bit the PHY has ever raised. The
+		 * clear below is what makes a print from here useless -- by
+		 * stream-stop there is nothing left to read.
+		 */
+		camss_dbg_phy_sts[i] |= val;
 
 		writel_relaxed(val, csiphy->base +
 			       CSIPHY_3PH_CMN_CSI_COMMON_CTRLn(regs->offset, c));
@@ -1114,6 +1120,16 @@ static void csiphy_gen1_config_lanes(struct csiphy_device *csiphy,
 		val = CSIPHY_3PH_LNn_CSI_LANE_CTRL15_SWI_SOT_SYMBOL;
 		writel_relaxed(val, csiphy->base +
 				    CSIPHY_3PH_LNn_CSI_LANE_CTRL15(l));
+
+		/*
+		 * MISC1 selects clock-lane behaviour. Mainline writes it once,
+		 * after this loop, for the clock lane only -- the data lanes
+		 * keep whatever the reset (or the bootloader) left there. The
+		 * vendor driver writes all of them.
+		 */
+		if (csiphy_misc1_data_lanes && i != c->num_data)
+			writel_relaxed(0, csiphy->base +
+					  CSIPHY_3PH_LNn_MISC1(l));
 	}
 
 	val = CSIPHY_3PH_LNn_CFG1_SWI_REC_DLY_PRG;
@@ -1204,6 +1220,8 @@ static void csiphy_lanes_enable(struct csiphy_device *csiphy,
 	int i;
 
 	settle_cnt = csiphy_settle_cnt_calc(link_freq, csiphy->timer_clk_rate);
+	if (csiphy_settle_override >= 0)
+		settle_cnt = csiphy_settle_override;
 
 	val = CSIPHY_3PH_CMN_CSI_COMMON_CTRL5_CLK_ENABLE;
 	for (i = 0; i < c->num_data; i++)

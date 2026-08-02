@@ -54,7 +54,7 @@ static void csid_configure_stream(struct csid_device *csid, u8 enable)
 	 * CAMSS_CSID_IRQ_MASK, so only reset-done ever fires. These are the
 	 * block's own counters, offsets from the v3.5 vendor header.
 	 */
-	if (!enable && csid->base)
+	if (!enable && csid->base) {
 		pr_err("CSIDDBG stop: pkts=%u ecc=%u crc=%u long_hdr=0x%08x short=0x%08x unmapped=0x%08x\n",
 		       readl_relaxed(csid->base + 0x98),
 		       readl_relaxed(csid->base + 0x9c),
@@ -62,6 +62,14 @@ static void csid_configure_stream(struct csid_device *csid, u8 enable)
 		       readl_relaxed(csid->base + 0x7c),
 		       readl_relaxed(csid->base + 0x78),
 		       readl_relaxed(csid->base + 0x70));
+		/* Proof that the enable path ran and its writes stuck. */
+		pr_err("CSIDDBG stop: ctrl0=0x%08x ctrl1=0x%08x mask=0x%08x status=0x%08x irqs=%u\n",
+		       readl_relaxed(csid->base + CAMSS_CSID_CORE_CTRL_0),
+		       readl_relaxed(csid->base + CAMSS_CSID_CORE_CTRL_1),
+		       readl_relaxed(csid->base + CAMSS_CSID_IRQ_MASK),
+		       readl_relaxed(csid->base + CAMSS_CSID_IRQ_STATUS),
+		       camss_dbg_irq[1]);
+	}
 
 	struct csid_testgen_config *tg = &csid->testgen;
 	u32 sink_code = csid->fmt[MSM_CSID_PAD_SINK].code;
