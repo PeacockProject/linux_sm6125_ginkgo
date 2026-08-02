@@ -110,6 +110,8 @@ struct geni_i2c_dev {
 	struct clk *core_clk;
 	/* protocol check + firmware load are deferred to first resume */
 	bool se_init_done;
+	/* match data, kept for the initialisation deferred to first resume */
+	const struct geni_i2c_desc *desc;
 	u32 clk_freq_out;
 	const struct geni_i2c_clk_fld *clk_fld;
 	void *dma_buf;
@@ -992,10 +994,72 @@ err_tx:
 	return ret;
 }
 
+/*
+ * Everything that needs the serial engine's firmware to be running: the
+ * protocol check, loading that firmware if the bootloader did not, and the
+ * FIFO-versus-GPI decision. Called from the first runtime resume, with
+ * resources already on.
+ */
+static int geni_i2c_init_se(struct geni_i2c_dev *gi2c)
+{
+	struct device *dev = gi2c->se.dev;
+	const struct geni_i2c_desc *desc = gi2c->desc;
+	unsigned int tx_depth;
+	bool fifo_disable;
+	int proto, ret;
+
+	proto = geni_se_read_proto(&gi2c->se);
+	if (proto == GENI_SE_INVALID_PROTO) {
+		ret = geni_load_se_firmware(&gi2c->se, GENI_SE_I2C);
+		if (ret) {
+			dev_err(dev, "i2c firmware load failed: %d\n", ret);
+			return ret;
+		}
+	} else if (proto != GENI_SE_I2C) {
+		dev_err(dev, "Invalid proto %d\n", proto);
+		return -ENXIO;
+	}
+
+	if (desc && desc->no_dma_support)
+		fifo_disable = false;
+	else
+		fifo_disable = readl_relaxed(gi2c->se.base + GENI_IF_DISABLE_RO) &
+			       FIFO_IF_DISABLE;
+
+	if (fifo_disable) {
+		gi2c->gpi_mode = true;
+		ret = setup_gpi_dma(gi2c);
+		if (ret)
+			return ret;
+
+		dev_dbg(dev, "Using GPI DMA mode for I2C\n");
+		return 0;
+	}
+
+	gi2c->gpi_mode = false;
+	tx_depth = geni_se_get_tx_fifo_depth(&gi2c->se);
+
+	/* I2C Master Hub Serial Elements doesn't have the HW_PARAM_0 register */
+	if (!tx_depth && desc)
+		tx_depth = desc->tx_fifo_depth;
+
+	if (!tx_depth) {
+		dev_err(dev, "Invalid TX FIFO depth\n");
+		return -EINVAL;
+	}
+
+	gi2c->tx_wm = tx_depth - 1;
+	geni_se_init(&gi2c->se, gi2c->tx_wm, tx_depth);
+	geni_se_config_packing(&gi2c->se, BITS_PER_BYTE,
+			       PACKING_BYTES_PW, true, true, true);
+
+	dev_dbg(dev, "i2c fifo/se-dma mode. fifo depth:%d\n", tx_depth);
+	return 0;
+}
+
 static int geni_i2c_probe(struct platform_device *pdev)
 {
 	struct geni_i2c_dev *gi2c;
-	u32 proto, tx_depth, fifo_disable;
 	int ret;
 	struct device *dev = &pdev->dev;
 	const struct geni_i2c_desc *desc = NULL;
@@ -1011,6 +1075,7 @@ static int geni_i2c_probe(struct platform_device *pdev)
 		return PTR_ERR(gi2c->se.base);
 
 	desc = device_get_match_data(&pdev->dev);
+	gi2c->desc = desc;
 
 	if (desc && desc->has_core_clk) {
 		gi2c->core_clk = devm_clk_get(dev, "core");
@@ -1103,42 +1168,21 @@ static int geni_i2c_probe(struct platform_device *pdev)
 	 */
 	gi2c->se_init_done = false;
 
-	if (desc && desc->no_dma_support) {
-		fifo_disable = false;
+	/*
+	 * The FIFO-versus-GPI decision has to wait too.
+	 *
+	 * GENI_IF_DISABLE_RO is firmware-clocked exactly like
+	 * GENI_FW_REVISION_RO, so reading it here reintroduces the hang the
+	 * deferral above exists to avoid -- an SE the bootloader skipped parks
+	 * the CPU in this read. Deferring only the protocol check is not
+	 * enough; both live in geni_i2c_init_se(), called from the first
+	 * runtime resume once firmware is loaded.
+	 *
+	 * A part with no HW_PARAM_0 must state its depth in the match data,
+	 * since that is the one thing we cannot read later either.
+	 */
+	if (desc && desc->no_dma_support)
 		gi2c->no_dma = true;
-	} else {
-		fifo_disable = readl_relaxed(gi2c->se.base + GENI_IF_DISABLE_RO) & FIFO_IF_DISABLE;
-	}
-
-	if (fifo_disable) {
-		/* FIFO is disabled, so we can only use GPI DMA */
-		gi2c->gpi_mode = true;
-		ret = setup_gpi_dma(gi2c);
-		if (ret)
-			goto err_resources;
-
-		dev_dbg(dev, "Using GPI DMA mode for I2C\n");
-	} else {
-		gi2c->gpi_mode = false;
-		tx_depth = geni_se_get_tx_fifo_depth(&gi2c->se);
-
-		/* I2C Master Hub Serial Elements doesn't have the HW_PARAM_0 register */
-		if (!tx_depth && desc)
-			tx_depth = desc->tx_fifo_depth;
-
-		if (!tx_depth) {
-			ret = dev_err_probe(dev, -EINVAL,
-					    "Invalid TX FIFO depth\n");
-			goto err_resources;
-		}
-
-		gi2c->tx_wm = tx_depth - 1;
-		geni_se_init(&gi2c->se, gi2c->tx_wm, tx_depth);
-		geni_se_config_packing(&gi2c->se, BITS_PER_BYTE,
-				       PACKING_BYTES_PW, true, true, true);
-
-		dev_dbg(dev, "i2c fifo/se-dma mode. fifo depth:%d\n", tx_depth);
-	}
 
 	clk_disable_unprepare(gi2c->core_clk);
 	ret = geni_se_resources_off(&gi2c->se);
@@ -1167,8 +1211,6 @@ static int geni_i2c_probe(struct platform_device *pdev)
 
 	return ret;
 
-err_resources:
-	geni_se_resources_off(&gi2c->se);
 err_clk:
 	clk_disable_unprepare(gi2c->core_clk);
 
@@ -1232,19 +1274,9 @@ static int __maybe_unused geni_i2c_runtime_resume(struct device *dev)
 		goto out_clk_disable;
 
 	if (!gi2c->se_init_done) {
-		int proto = geni_se_read_proto(&gi2c->se);
-
-		if (proto == GENI_SE_INVALID_PROTO) {
-			ret = geni_load_se_firmware(&gi2c->se, GENI_SE_I2C);
-			if (ret) {
-				dev_err(dev, "i2c firmware load failed: %d\n", ret);
-				goto out_clk_disable;
-			}
-		} else if (proto != GENI_SE_I2C) {
-			dev_err(dev, "Invalid proto %d\n", proto);
-			ret = -ENXIO;
+		ret = geni_i2c_init_se(gi2c);
+		if (ret)
 			goto out_clk_disable;
-		}
 		gi2c->se_init_done = true;
 	}
 

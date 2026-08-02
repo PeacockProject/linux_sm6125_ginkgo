@@ -699,6 +699,14 @@
 	status = "okay";
 };
 
+/*
+ * The sensor bus is one of SE0, SE5, SE6, SE7 or SE8 -- the engines stock
+ * leaves to the sensor DSP. None is enabled here, because enabling one still
+ * wedges a CPU: see MAINLINING.md entry 125. The i2c-qcom-geni fix that moved
+ * both firmware-clocked register reads out of probe was necessary and is not
+ * sufficient.
+ */
+
 &i2c1 {
 	status = "okay";
 
