@@ -729,6 +729,20 @@
 				bias-pull-up;
 			};
 
+			cam_mclk0_default: cam-mclk0-default-state {
+				pins = "gpio34";
+				function = "cam_mclk";
+				drive-strength = <4>;
+				bias-disable;
+			};
+
+			cam_mclk1_default: cam-mclk1-default-state {
+				pins = "gpio35";
+				function = "cam_mclk";
+				drive-strength = <4>;
+				bias-disable;
+			};
+
 			cam_mclk2_default: cam-mclk2-default-state {
 				pins = "gpio36";
 				function = "cam_mclk";
@@ -2100,6 +2114,9 @@
 				 <&gcc GCC_CAMSS_CSI0PHYTIMER_CLK>,
 				 <&gcc GCC_CAMSS_CSI1PHYTIMER_CLK>,
 				 <&gcc GCC_CAMSS_CSI2PHYTIMER_CLK>,
+				 <&gcc GCC_CAMSS_CSIPHY0_CLK>,
+				 <&gcc GCC_CAMSS_CSIPHY1_CLK>,
+				 <&gcc GCC_CAMSS_CSIPHY2_CLK>,
 				 <&gcc GCC_AHB2PHY_CSI_CLK>,
 				 <&gcc GCC_CAMSS_CSI_VFE0_CLK>,
 				 <&gcc GCC_CAMSS_CSI_VFE1_CLK>,
@@ -2150,6 +2167,9 @@
 				      "csiphy0_timer",
 				      "csiphy1_timer",
 				      "csiphy2_timer",
+				      "csiphy0",
+				      "csiphy1",
+				      "csiphy2",
 				      "csiphy_ahb2crif",
 				      "csi_vfe0",
 				      "csi_vfe1",

@@ -20,6 +20,10 @@
 #include <media/v4l2-subdev.h>
 
 #include "camss-csiphy.h"
+
+extern unsigned int camss_dbg_irq[5];
+extern unsigned int camss_dbg_ispif_sts[3];
+extern unsigned int camss_dbg_phy_sts[11];
 #include "camss.h"
 
 #define MSM_CSIPHY_NAME "msm_csiphy"
@@ -298,6 +302,15 @@ static int csiphy_stream_on(struct csiphy_device *csiphy)
 {
 	struct csiphy_config *cfg = &csiphy->cfg;
 	s64 link_freq;
+	/*
+	 * LOCAL DEBUG: zero the counters here rather than in the ISPIF, which
+	 * is not always in the graph. The CSIPHY is the last subdev the
+	 * pipeline walk enables, so everything counted after this point
+	 * belongs to this capture.
+	 */
+	memset(camss_dbg_phy_sts, 0, sizeof camss_dbg_phy_sts);
+	memset(camss_dbg_ispif_sts, 0, sizeof camss_dbg_ispif_sts);
+	memset(camss_dbg_irq, 0, sizeof camss_dbg_irq);
 	u8 lane_mask = csiphy->res->hw_ops->get_lane_mask(&cfg->csi2->lane_cfg);
 	u8 bpp = csiphy_get_bpp(csiphy->res->formats->formats, csiphy->res->formats->nformats,
 				csiphy->fmt[MSM_CSIPHY_PAD_SINK].code);
@@ -340,6 +353,28 @@ static int csiphy_stream_on(struct csiphy_device *csiphy)
  */
 static void csiphy_stream_off(struct csiphy_device *csiphy)
 {
+	/*
+	 * LOCAL DEBUG: everything the PHY raised while it was streaming.
+	 *
+	 * The ISR clears each status register as it reads it, so this cannot
+	 * be sampled here directly -- the bits are the OR of every interrupt.
+	 * clk_mux is read back rather than assumed: it is what routes this
+	 * PHY's output to a CSID, and a wrong csid_id there would look exactly
+	 * like the PHY receiving nothing.
+	 */
+	if (csiphy->base_clk_mux)
+		pr_err("CSIPHYDBG stop: id=%d csid_id=%d clk_mux=0x%08x irqs=%u\n",
+		       csiphy->id, csiphy->cfg.csid_id,
+		       readl_relaxed(csiphy->base_clk_mux), camss_dbg_irq[0]);
+	else
+		pr_err("CSIPHYDBG stop: id=%d csid_id=%d clk_mux=UNMAPPED irqs=%u\n",
+		       csiphy->id, csiphy->cfg.csid_id, camss_dbg_irq[0]);
+	pr_err("CSIPHYDBG stop: status %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
+	       camss_dbg_phy_sts[0], camss_dbg_phy_sts[1], camss_dbg_phy_sts[2],
+	       camss_dbg_phy_sts[3], camss_dbg_phy_sts[4], camss_dbg_phy_sts[5],
+	       camss_dbg_phy_sts[6], camss_dbg_phy_sts[7], camss_dbg_phy_sts[8],
+	       camss_dbg_phy_sts[9], camss_dbg_phy_sts[10]);
+
 	csiphy->res->hw_ops->lanes_disable(csiphy, &csiphy->cfg);
 }
 
@@ -635,9 +670,19 @@ int msm_csiphy_subdev_init(struct camss *camss,
 	if (IS_ERR(csiphy->base))
 		return PTR_ERR(csiphy->base);
 
+	/*
+	 * The clock mux routes this CSIPHY's output to a CSID. CAMSS_660
+	 * declares "csiphyN_clk_mux" in csiphy_res_660[].reg[1] but was
+	 * missing from this list, so the mux was mapped nowhere and never
+	 * programmed -- the PHY ran, raised interrupts, and delivered its
+	 * output to whatever the reset default selected. The CSID counted
+	 * zero packets with zero ECC and zero CRC errors, which reads as "the
+	 * PHY is dead" rather than "the PHY is talking to someone else".
+	 */
 	if (camss->res->version == CAMSS_8x16 ||
 	    camss->res->version == CAMSS_8x39 ||
 	    camss->res->version == CAMSS_8x53 ||
+	    camss->res->version == CAMSS_660 ||
 	    camss->res->version == CAMSS_8x96) {
 		csiphy->base_clk_mux =
 			devm_platform_ioremap_resource_byname(pdev, res->reg[1]);

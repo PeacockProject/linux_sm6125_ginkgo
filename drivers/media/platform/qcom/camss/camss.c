@@ -41,6 +41,27 @@
  */
 unsigned int camss_dbg_irq[5];   /* csiphy, csid, ispif, vfe, unused */
 
+/*
+ * LOCAL DEBUG: OR of every ISPIF VFE0 IRQ status word seen by the ISR.
+ *
+ * The ISR clears the status registers, so by the time streaming stops there is
+ * nothing left to read -- and the RDI0 SOF bit in status_0 is an independent
+ * witness that the CSID actually delivered a frame boundary, next in the chain
+ * after the CSID's own packet counter.
+ */
+unsigned int camss_dbg_ispif_sts[3];
+
+/*
+ * LOCAL DEBUG: OR of every CSIPHY common status byte seen by its ISR, and a
+ * count of how many interrupts contributed.
+ *
+ * Printing from the ISR does not work here: one capture produces ~10000
+ * interrupts, so any per-interrupt print has to be capped, and a cap that low
+ * is spent during probe long before streaming starts. Accumulating costs
+ * nothing and cannot be flooded out of the log.
+ */
+unsigned int camss_dbg_phy_sts[11];
+
 static const struct parent_dev_ops vfe_parent_dev_ops;
 
 static const struct camss_subdev_resources csiphy_res_8x16[] = {
@@ -834,11 +855,13 @@ static const struct camss_subdev_resources csiphy_res_660[] = {
 	{
 		.regulators = {},
 		.clock = { "top_ahb", "ispif_ahb", "ahb", "csiphy0_timer",
-			   "csi0_phy", "csiphy_ahb2crif" },
+			   "csi0_phy", "csiphy0", "csiphy_ahb2crif" },
 		.clock_rate = { { 0 },
 				{ 0 },
 				{ 0 },
 				{ 100000000, 200000000, 269333333 },
+				{ 0 },
+				{ 200000000 },
 				{ 0 } },
 		.reg = { "csiphy0", "csiphy0_clk_mux" },
 		.interrupt = { "csiphy0" },
@@ -853,11 +876,13 @@ static const struct camss_subdev_resources csiphy_res_660[] = {
 	{
 		.regulators = {},
 		.clock = { "top_ahb", "ispif_ahb", "ahb", "csiphy1_timer",
-			   "csi1_phy", "csiphy_ahb2crif" },
+			   "csi1_phy", "csiphy1", "csiphy_ahb2crif" },
 		.clock_rate = { { 0 },
 				{ 0 },
 				{ 0 },
 				{ 100000000, 200000000, 269333333 },
+				{ 0 },
+				{ 200000000 },
 				{ 0 } },
 		.reg = { "csiphy1", "csiphy1_clk_mux" },
 		.interrupt = { "csiphy1" },
@@ -872,11 +897,13 @@ static const struct camss_subdev_resources csiphy_res_660[] = {
 	{
 		.regulators = {},
 		.clock = { "top_ahb", "ispif_ahb", "ahb", "csiphy2_timer",
-			   "csi2_phy", "csiphy_ahb2crif" },
+			   "csi2_phy", "csiphy2", "csiphy_ahb2crif" },
 		.clock_rate = { { 0 },
 				{ 0 },
 				{ 0 },
 				{ 100000000, 200000000, 269333333 },
+				{ 0 },
+				{ 200000000 },
 				{ 0 } },
 		.reg = { "csiphy2", "csiphy2_clk_mux" },
 		.interrupt = { "csiphy2" },
