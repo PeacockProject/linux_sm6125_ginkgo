@@ -879,17 +879,24 @@ void vfe_isr_reset_ack(struct vfe_device *vfe)
 void vfe_pm_domain_off(struct vfe_device *vfe)
 {
 	/*
-	 * Not nestable: ISPIF calls camss_pm_domain_on()/off() for both VFEs
-	 * from ispif_reset(), independently of the VFE's own vfe_get()/
-	 * vfe_put(). The link can therefore already be gone by the time the
-	 * VFE drops it, and device_link_del(NULL) oopses in
-	 * device_link_put_kref().
+	 * Nested: ISPIF calls camss_pm_domain_on()/off() for both VFEs from
+	 * ispif_reset(), independently of the VFE's own vfe_get()/vfe_put().
+	 *
+	 * device_link_add() is refcounted -- on an existing (supplier,
+	 * consumer) pair it takes another kref and, for DL_FLAG_RPM_ACTIVE,
+	 * another rpm_active reference -- so two adds genuinely require two
+	 * dels. What is not safe is clearing genpd_link on the first del while
+	 * a reference is still outstanding: the second del then passes NULL
+	 * and oopses in device_link_put_kref(). Count the links instead, and
+	 * only forget the pointer once the last one is dropped.
 	 */
 	if (!vfe->genpd || !vfe->genpd_link)
 		return;
 
 	device_link_del(vfe->genpd_link);
-	vfe->genpd_link = NULL;
+
+	if (!--vfe->genpd_link_count)
+		vfe->genpd_link = NULL;
 }
 
 /*
@@ -900,19 +907,27 @@ int vfe_pm_domain_on(struct vfe_device *vfe)
 {
 	struct camss *camss = vfe->camss;
 
+	struct device_link *link;
+
 	if (!vfe->genpd)
 		return 0;
 
-	/* already linked (see the comment in vfe_pm_domain_off) */
-	if (vfe->genpd_link)
-		return 0;
-
-	vfe->genpd_link = device_link_add(camss->dev, vfe->genpd,
-					  DL_FLAG_STATELESS |
-					  DL_FLAG_PM_RUNTIME |
-					  DL_FLAG_RPM_ACTIVE);
-	if (!vfe->genpd_link)
+	/*
+	 * Must be unconditional. Skipping the call when a link already exists
+	 * looks harmless but drops the refcount the matching device_link_del()
+	 * in vfe_pm_domain_off() expects, so the first del releases the VFE's
+	 * runtime-PM vote while it is still needed -- the GDSC collapses under
+	 * the block, and it reads as a VFE that never receives a frame.
+	 */
+	link = device_link_add(camss->dev, vfe->genpd,
+			       DL_FLAG_STATELESS |
+			       DL_FLAG_PM_RUNTIME |
+			       DL_FLAG_RPM_ACTIVE);
+	if (!link)
 		return -EINVAL;
+
+	vfe->genpd_link = link;
+	vfe->genpd_link_count++;
 
 	return 0;
 }

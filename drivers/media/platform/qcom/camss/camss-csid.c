@@ -762,6 +762,12 @@ static int csid_set_stream(struct v4l2_subdev *sd, int enable)
 	struct csid_device *csid = v4l2_get_subdevdata(sd);
 	int ret;
 
+	/* LOCAL DEBUG: which of the early returns below, if any, is taken. */
+	pr_err("CSIDDBG set_stream(%d) id=%d need_vc=%d tg=%d en_vc=0x%x remote=%p\n",
+	       enable, csid->id, csid->phy.need_vc_update, csid->testgen.enabled,
+	       csid->phy.en_vc,
+	       media_pad_remote_pad_first(&csid->pads[MSM_CSID_PAD_SINK]));
+
 	if (enable) {
 		if (csid->testgen.nmodes != CSID_PAYLOAD_MODE_DISABLED) {
 			ret = v4l2_ctrl_handler_setup(&csid->ctrls);
@@ -777,7 +783,15 @@ static int csid_set_stream(struct v4l2_subdev *sd, int enable)
 			return -ENOLINK;
 	}
 
-	if (csid->phy.need_vc_update) {
+	/*
+	 * need_vc_update is set when the virtual-channel mask changes and by
+	 * csid_set_power(1); the enable side of streaming then clears it. That
+	 * left the disable side unreachable -- configure_stream(csid, 0) was
+	 * never called, so the CSID was never told to stop and the test
+	 * generator was never shut down. Streaming state has to be applied
+	 * whenever it changes, not only when the VC mask does.
+	 */
+	if (!enable || csid->phy.need_vc_update) {
 		csid->res->hw_ops->configure_stream(csid, enable);
 		csid->phy.need_vc_update = false;
 	}

@@ -169,6 +169,12 @@ struct vfe_device {
 	struct camss_video_ops video_ops;
 	struct device *genpd;
 	struct device_link *genpd_link;
+	/*
+	 * device_link_add() is refcounted, and the ISPIF links these domains
+	 * independently of the VFE, so the pointer above outlives the first
+	 * device_link_del(). Track how many links we hold.
+	 */
+	unsigned int genpd_link_count;
 };
 
 struct camss_subdev_resources;
