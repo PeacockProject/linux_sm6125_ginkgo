@@ -750,6 +750,13 @@
 				bias-disable;
 			};
 
+			cam_mclk3_default: cam-mclk3-default-state {
+				pins = "gpio44";
+				function = "cam_mclk";
+				drive-strength = <4>;
+				bias-disable;
+			};
+
 			qup_i2c0_default: qup-i2c0-default-state {
 				pins = "gpio0", "gpio1";
 				function = "qup00";
