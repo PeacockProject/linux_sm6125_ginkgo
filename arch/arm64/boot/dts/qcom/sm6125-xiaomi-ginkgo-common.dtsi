@@ -657,7 +657,12 @@
 	status = "okay";
 
 	ports {
-		/* CSIPHY2 carries the sensor wired up below */
+		/*
+		 * CSIPHY2 is shared between the front OV13855 and the rear
+		 * 8 MP S5K4H7 -- that is how the live device tree from stock
+		 * Android describes this board. Whichever sensor node is
+		 * enabled must be the one named here.
+		 */
 		port@2 {
 			reg = <2>;
 
@@ -1307,5 +1312,144 @@
 		gpios = <42 GPIO_ACTIVE_HIGH>;
 		output-high;
 		line-name = "cam-front-reset";
+	};
+
+	/*
+	 * LOCAL DEBUG: rear camera reset lines, from the stock dtbo's
+	 * gpio-req-tbl -- CAM_RESET0 (gpio48) for the main sensor on CCI0 and
+	 * CAM_RESET1 (gpio46) for the auxiliary on CCI1. Neither sensor has a
+	 * mainline driver yet and neither I2C address is in any device tree
+	 * (they live in the vendor HAL), so these are held de-asserted to let
+	 * the buses be probed at all.
+	 */
+	cam-rear-reset-hog {
+		gpio-hog;
+		gpios = <48 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "cam-rear-reset";
+	};
+
+	/*
+	 * The rest of the camera power and reset lines, named from the stock
+	 * dtbo's gpio-req-tbl-label across every camera and eeprom node:
+	 *
+	 *   41  CAM_VANA     analog supply enable
+	 *   119 CAM_VDIG     digital supply enable   <- never driven before
+	 *   86  CAM_VAF      autofocus supply
+	 *   100 CAM_CUSTOM1  101 CAM_CUSTOM2  123 CAM_CUSTOM1
+	 *   45  CAM_RESET3   47 CAM_RESET4
+	 *
+	 * gpio41 is VANA, not a "custom" line as I first read it, and gpio119
+	 * is the digital rail -- so until now the rear sensors have had an
+	 * analog supply and no digital one, which is consistent with a part
+	 * that never answers on I2C however good its clock is.
+	 */
+	cam-vana-hog {
+		gpio-hog;
+		gpios = <41 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "cam-vana";
+	};
+
+	cam-vdig-hog {
+		gpio-hog;
+		gpios = <119 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "cam-vdig";
+	};
+
+	cam-vaf-hog {
+		gpio-hog;
+		gpios = <86 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "cam-vaf";
+	};
+
+	cam-custom1-hog {
+		gpio-hog;
+		gpios = <100 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "cam-custom1";
+	};
+
+	cam-custom2-hog {
+		gpio-hog;
+		gpios = <101 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "cam-custom2";
+	};
+
+	cam-custom3-hog {
+		gpio-hog;
+		gpios = <123 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "cam-custom3";
+	};
+
+	cam-reset3-hog {
+		gpio-hog;
+		gpios = <45 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "cam-reset3";
+	};
+
+	cam-reset4-hog {
+		gpio-hog;
+		gpios = <47 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "cam-reset4";
+	};
+};
+
+/*
+ * The 8 MP wide-angle camera. Identified by reading its chip id off the bus
+ * (0x487b at register 0x0000) after CAM_VDIG was found and driven; the vendor
+ * HAL blob gives the same address and id, from a completely separate path.
+ *
+ * 24 MHz, not the 19.2 the front sensor uses -- that is what the downstream
+ * tree gives every camera here, and the part reports it back in 0x0136.
+ */
+&cci_i2c1 {
+	s5k4h7: camera@10 {
+		/*
+		 * Both this and the front sensor are wired to CSIPHY2 -- the
+		 * live device tree from stock Android puts them on the same
+		 * PHY and CSID -- so exactly one of the two may be enabled.
+		 * To use this one instead: set status = "okay" here, set the
+		 * front camera@36 to "disabled", and point csiphy2_ep's
+		 * remote-endpoint at &s5k4h7_ep.
+		 *
+		 * The 48 MP main sensor is on CSIPHY0/CCI0 and shares nothing
+		 * with either, so front plus main will work concurrently once
+		 * that one has a driver.
+		 */
+		status = "disabled";
+		compatible = "samsung,s5k4h7";
+		reg = <0x10>;
+
+		clocks = <&gcc GCC_CAMSS_MCLK1_CLK>;
+		clock-names = "xvclk";
+		clock-frequency = <24000000>;
+		assigned-clocks = <&gcc GCC_CAMSS_MCLK1_CLK>;
+		assigned-clock-rates = <24000000>;
+
+		pinctrl-0 = <&cam_mclk1_default>;
+		pinctrl-names = "default";
+
+		/*
+		 * CAM_RESET1 in the stock dtbo. Held high by a hog until now,
+		 * which means the part was released from reset at boot, before
+		 * its rails were necessarily up, and never pulsed afterwards.
+		 * The driver owns it so it can be asserted across power-up.
+		 */
+		reset-gpios = <&tlmm 46 GPIO_ACTIVE_LOW>;
+
+		port {
+			s5k4h7_ep: endpoint {
+				data-lanes = <1 2 3 4>;
+				link-frequencies = /bits/ 64 <350000000>;
+				remote-endpoint = <&csiphy2_ep>;
+			};
+		};
 	};
 };
