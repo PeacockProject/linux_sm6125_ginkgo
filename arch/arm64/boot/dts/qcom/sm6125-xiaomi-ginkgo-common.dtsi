@@ -691,7 +691,7 @@
 			csiphy2_ep: endpoint {
 				clock-lanes = <7>;
 				data-lanes = <0 1 2 3>;
-				remote-endpoint = <&s5k4h7_ep>;
+				remote-endpoint = <&ov13858_ep>;
 			};
 		};
 	};
@@ -1301,7 +1301,6 @@
 	 * tlmm 42 for the same reason.
 	 */
 	camera@36 {
-		status = "disabled";   /* LOCAL TEST: shares MCLK2 with the GC02M1 */
 		compatible = "ovti,ov13858";
 		reg = <0x36>;
 
@@ -1402,12 +1401,6 @@
 		line-name = "cam-custom3";
 	};
 
-	cam-reset4-hog {
-		gpio-hog;
-		gpios = <47 GPIO_ACTIVE_HIGH>;
-		output-high;
-		line-name = "cam-reset4";
-	};
 };
 
 /*
@@ -1464,6 +1457,7 @@
  */
 &cci_i2c0 {
 	gc02m1: camera@37 {
+		status = "disabled";
 		compatible = "galaxycore,gc02m1";
 		reg = <0x37>;
 
@@ -1489,7 +1483,44 @@
 	};
 };
 
+/*
+ * The 2 MP GC2375H macro camera. CCI master 1 and CSIPHY1, from the live
+ * device tree, driven by MCLK3 on gpio44.
+ *
+ * It shares CSIPHY1 with the GC02M1, so exactly one of the two may be enabled
+ * -- the same arrangement as the front sensor and the wide-angle on CSIPHY2.
+ */
 &cci_i2c1 {
+	gc2375h: camera@17 {
+		/*
+		 * Disabled: this part does not answer on I2C even with MCLK3
+		 * running and reset released, so it is wired but unverified.
+		 */
+		status = "disabled";
+		compatible = "galaxycore,gc2375h";
+		reg = <0x17>;
+
+		clocks = <&gcc GCC_CAMSS_MCLK3_CLK>;
+		clock-names = "xvclk";
+		clock-frequency = <24000000>;
+		assigned-clocks = <&gcc GCC_CAMSS_MCLK3_CLK>;
+		assigned-clock-rates = <24000000>;
+
+		pinctrl-0 = <&cam_mclk3_default>;
+		pinctrl-names = "default";
+
+		/* CAM_RESET4 */
+		reset-gpios = <&tlmm 47 GPIO_ACTIVE_LOW>;
+
+		port {
+			gc2375h_ep: endpoint {
+				data-lanes = <1>;
+				link-frequencies = /bits/ 64 <336000000>;
+				remote-endpoint = <&csiphy1_ep>;
+			};
+		};
+	};
+
 	s5k4h7: camera@10 {
 		/*
 		 * Both this and the front sensor are wired to CSIPHY2 -- the
@@ -1503,8 +1534,7 @@
 		 * with either, so front plus main will work concurrently once
 		 * that one has a driver.
 		 */
-		/* LOCAL TEST: enabled so its driver holds MCLK1 up while the
-		 * two 2 MP sensors are probed for. */
+		status = "disabled";
 		compatible = "samsung,s5k4h7";
 		reg = <0x10>;
 
