@@ -657,16 +657,14 @@
 	status = "okay";
 
 	ports {
-		/* CSIPHY1 carries the 2 MP GC02M1 */
-		port@1 {
-			reg = <1>;
-
-			csiphy1_ep: endpoint {
-				clock-lanes = <7>;
-				data-lanes = <0>;
-				remote-endpoint = <&gc02m1_ep>;
-			};
-		};
+		/*
+		 * No port@1. CSIPHY1's sensors -- the GC02M1 and the GC2375H --
+		 * are both disabled, and an endpoint pointing at a disabled
+		 * node leaves camss's async notifier waiting for a subdev that
+		 * never appears, which blocks link creation for *every* sensor,
+		 * not just this one. Add the port back alongside whichever of
+		 * them is enabled.
+		 */
 
 		/* CSIPHY0 carries the 48 MP main S5KGM1SP */
 		port@0 {
@@ -1473,13 +1471,22 @@
 		/* CAM_RESET1 */
 		reset-gpios = <&tlmm 46 GPIO_ACTIVE_LOW>;
 
-		port {
-			gc02m1_ep: endpoint {
-				data-lanes = <1>;
-				link-frequencies = /bits/ 64 <336000000>;
-				remote-endpoint = <&csiphy1_ep>;
-			};
-		};
+		/*
+		 * Port intentionally absent while this node is disabled. An
+		 * endpoint pointing into camss from a disabled sensor still
+		 * has to resolve, and if camss has a matching port waiting for
+		 * it the async notifier never completes -- which blocks link
+		 * creation for every other sensor too. Restore this together
+		 * with camss's port@1 when enabling this sensor:
+		 *
+		 *	port {
+		 *		gc02m1_ep: endpoint {
+		 *			data-lanes = <1>;
+		 *			link-frequencies = /bits/ 64 <336000000>;
+		 *			remote-endpoint = <&csiphy1_ep>;
+		 *		};
+		 *	};
+		 */
 	};
 };
 
@@ -1512,13 +1519,22 @@
 		/* CAM_RESET4 */
 		reset-gpios = <&tlmm 47 GPIO_ACTIVE_LOW>;
 
-		port {
-			gc2375h_ep: endpoint {
-				data-lanes = <1>;
-				link-frequencies = /bits/ 64 <336000000>;
-				remote-endpoint = <&csiphy1_ep>;
-			};
-		};
+		/*
+		 * Port intentionally absent while this node is disabled. An
+		 * endpoint pointing into camss from a disabled sensor still
+		 * has to resolve, and if camss has a matching port waiting for
+		 * it the async notifier never completes -- which blocks link
+		 * creation for every other sensor too. Restore this together
+		 * with camss's port@1 when enabling this sensor:
+		 *
+		 *	port {
+		 *		gc2375h_ep: endpoint {
+		 *			data-lanes = <1>;
+		 *			link-frequencies = /bits/ 64 <336000000>;
+		 *			remote-endpoint = <&csiphy1_ep>;
+		 *		};
+		 *	};
+		 */
 	};
 
 	s5k4h7: camera@10 {
