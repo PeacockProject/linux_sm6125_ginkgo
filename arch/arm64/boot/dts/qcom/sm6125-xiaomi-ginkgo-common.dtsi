@@ -657,6 +657,17 @@
 	status = "okay";
 
 	ports {
+		/* CSIPHY0 carries the 48 MP main S5KGM1SP */
+		port@0 {
+			reg = <0>;
+
+			csiphy0_ep: endpoint {
+				clock-lanes = <7>;
+				data-lanes = <0 1 2 3>;
+				remote-endpoint = <&s5kgm1_ep>;
+			};
+		};
+
 		/*
 		 * CSIPHY2 is shared between the front OV13855 and the rear
 		 * 8 MP S5K4H7 -- that is how the live device tree from stock
@@ -1322,13 +1333,6 @@
 	 * (they live in the vendor HAL), so these are held de-asserted to let
 	 * the buses be probed at all.
 	 */
-	cam-rear-reset-hog {
-		gpio-hog;
-		gpios = <48 GPIO_ACTIVE_HIGH>;
-		output-high;
-		line-name = "cam-rear-reset";
-	};
-
 	/*
 	 * The rest of the camera power and reset lines, named from the stock
 	 * dtbo's gpio-req-tbl-label across every camera and eeprom node:
@@ -1409,6 +1413,42 @@
  * 24 MHz, not the 19.2 the front sensor uses -- that is what the downstream
  * tree gives every camera here, and the part reports it back in 0x0136.
  */
+/*
+ * The 48 MP main camera. CCI master 0 and CSIPHY0 -- from the live device tree
+ * dumped off stock Android -- so it shares nothing with the front sensor and
+ * the two can stream together.
+ *
+ * This is the first user of CCI master 0 on this board. A single addressed
+ * transfer on it NACKs cleanly, but a full address sweep once wedged a boot,
+ * so do not scan it.
+ */
+&cci_i2c0 {
+	s5kgm1: camera@2d {
+		compatible = "samsung,s5kgm1";
+		reg = <0x2d>;
+
+		clocks = <&gcc GCC_CAMSS_MCLK0_CLK>;
+		clock-names = "xvclk";
+		clock-frequency = <24000000>;
+		assigned-clocks = <&gcc GCC_CAMSS_MCLK0_CLK>;
+		assigned-clock-rates = <24000000>;
+
+		pinctrl-0 = <&cam_mclk0_default>;
+		pinctrl-names = "default";
+
+		/* CAM_RESET0 in the stock dtbo */
+		reset-gpios = <&tlmm 48 GPIO_ACTIVE_LOW>;
+
+		port {
+			s5kgm1_ep: endpoint {
+				data-lanes = <1 2 3 4>;
+				link-frequencies = /bits/ 64 <576000000>;
+				remote-endpoint = <&csiphy0_ep>;
+			};
+		};
+	};
+};
+
 &cci_i2c1 {
 	s5k4h7: camera@10 {
 		/*
