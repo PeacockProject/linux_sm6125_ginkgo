@@ -657,6 +657,17 @@
 	status = "okay";
 
 	ports {
+		/* CSIPHY1 carries the 2 MP GC02M1 */
+		port@1 {
+			reg = <1>;
+
+			csiphy1_ep: endpoint {
+				clock-lanes = <7>;
+				data-lanes = <0>;
+				remote-endpoint = <&gc02m1_ep>;
+			};
+		};
+
 		/* CSIPHY0 carries the 48 MP main S5KGM1SP */
 		port@0 {
 			reg = <0>;
@@ -680,7 +691,7 @@
 			csiphy2_ep: endpoint {
 				clock-lanes = <7>;
 				data-lanes = <0 1 2 3>;
-				remote-endpoint = <&ov13858_ep>;
+				remote-endpoint = <&s5k4h7_ep>;
 			};
 		};
 	};
@@ -1290,6 +1301,7 @@
 	 * tlmm 42 for the same reason.
 	 */
 	camera@36 {
+		status = "disabled";   /* LOCAL TEST: shares MCLK2 with the GC02M1 */
 		compatible = "ovti,ov13858";
 		reg = <0x36>;
 
@@ -1390,13 +1402,6 @@
 		line-name = "cam-custom3";
 	};
 
-	cam-reset3-hog {
-		gpio-hog;
-		gpios = <45 GPIO_ACTIVE_HIGH>;
-		output-high;
-		line-name = "cam-reset3";
-	};
-
 	cam-reset4-hog {
 		gpio-hog;
 		gpios = <47 GPIO_ACTIVE_HIGH>;
@@ -1449,6 +1454,41 @@
 	};
 };
 
+/*
+ * The 2 MP GC02M1. CCI master 0 and CSIPHY1, from the live device tree.
+ *
+ * It shares MCLK2 (gpio36) with the front camera -- one clock line feeding two
+ * sensors -- and both want it at 24 MHz, which is what the downstream tree
+ * programs. The front sensor's mainline driver insists on 19.2 MHz, so the two
+ * cannot presently be enabled together.
+ */
+&cci_i2c0 {
+	gc02m1: camera@37 {
+		compatible = "galaxycore,gc02m1";
+		reg = <0x37>;
+
+		clocks = <&gcc GCC_CAMSS_MCLK2_CLK>;
+		clock-names = "xvclk";
+		clock-frequency = <24000000>;
+		assigned-clocks = <&gcc GCC_CAMSS_MCLK2_CLK>;
+		assigned-clock-rates = <24000000>;
+
+		pinctrl-0 = <&cam_mclk2_default>;
+		pinctrl-names = "default";
+
+		/* CAM_RESET1 */
+		reset-gpios = <&tlmm 46 GPIO_ACTIVE_LOW>;
+
+		port {
+			gc02m1_ep: endpoint {
+				data-lanes = <1>;
+				link-frequencies = /bits/ 64 <336000000>;
+				remote-endpoint = <&csiphy1_ep>;
+			};
+		};
+	};
+};
+
 &cci_i2c1 {
 	s5k4h7: camera@10 {
 		/*
@@ -1463,7 +1503,8 @@
 		 * with either, so front plus main will work concurrently once
 		 * that one has a driver.
 		 */
-		status = "disabled";
+		/* LOCAL TEST: enabled so its driver holds MCLK1 up while the
+		 * two 2 MP sensors are probed for. */
 		compatible = "samsung,s5k4h7";
 		reg = <0x10>;
 
@@ -1477,12 +1518,13 @@
 		pinctrl-names = "default";
 
 		/*
-		 * CAM_RESET1 in the stock dtbo. Held high by a hog until now,
-		 * which means the part was released from reset at boot, before
-		 * its rails were necessarily up, and never pulsed afterwards.
-		 * The driver owns it so it can be asserted across power-up.
+		 * CAM_RESET3 (gpio45) per the live device tree. This was
+		 * gpio46 until the GC02M1 was wired up, which is that sensor's
+		 * CAM_RESET1 -- so this driver was pulsing a different
+		 * camera's reset and working only because gpio45 happened to
+		 * be hogged high.
 		 */
-		reset-gpios = <&tlmm 46 GPIO_ACTIVE_LOW>;
+		reset-gpios = <&tlmm 45 GPIO_ACTIVE_LOW>;
 
 		port {
 			s5k4h7_ep: endpoint {
