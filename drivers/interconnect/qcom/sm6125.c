@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Qualcomm SM6125 (trinket) Network-on-Chip (NoC) interconnect driver
+ * Qualcomm SM6125 Network-on-Chip (NoC) interconnect driver
  *
- * Modeled on the upstream SM6115 icc-rpm driver and adapted to the SM6125
- * topology derived from the downstream trinket-bus.dtsi description.
- *
- * Copyright (c) 2024, Linaro Limited
+ * Copyright (c) 2026, Yunus Emre YOLDAŞ <admin@peacockos.org>
  */
 
 #include <dt-bindings/interconnect/qcom,sm6125.h>
