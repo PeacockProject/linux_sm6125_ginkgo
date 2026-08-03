@@ -7,12 +7,17 @@
  * DCDC_BASE + 0x0b here, not 0x60b -- while qcom_battmgr talks to firmware over
  * glink on much newer SoCs.
  *
- * This driver deliberately only reads. It reports whether input power is
- * present and what the charge state machine is doing, which is enough for a
- * battery gauge to tell charging from discharging. It does not touch charge
- * current, float voltage or termination: getting those wrong damages the cell
- * rather than the software, so they are left to the hardware defaults the
- * bootloader and the charger's own limits provide.
+ * Status reporting tells a battery gauge charging from discharging. On top of
+ * that, charge current, float voltage, input current limit and whether to
+ * charge at all are writable.
+ *
+ * Nothing is changed on its own: probe still leaves the bootloader's settings
+ * alone, and these only move when userspace asks. That matters because the
+ * float voltage in particular governs what is pushed into the cell, and getting
+ * it wrong damages hardware rather than software. Requests are clamped to the
+ * register's range and rounded down to its step, and reads come back from the
+ * register rather than from a cached value, so sysfs shows what the charger
+ * actually took rather than what was asked for.
  *
  * Register definitions taken from the vendor's smb5-reg.h.
  */
@@ -38,6 +43,8 @@
 #define  VALID_INPUT_POWER_SOURCE_STS		BIT(0)
 
 /* charge-control configuration, from the vendor's smb5_pmi632_params */
+#define CHGR_CHARGING_ENABLE_CMD		0x042
+#define  CHARGING_ENABLE_CMD_BIT		BIT(0)
 #define CHGR_FAST_CHARGE_CURRENT_CFG		0x061	/* step 50 mA, max 3 A   */
 #define CHGR_FLOAT_VOLTAGE_CFG			0x070	/* step 10 mV, 3.6-4.8 V */
 #define CHGR_JEITA_EN_CFG			0x090
@@ -50,6 +57,18 @@
 #define USBIN_CURRENT_LIMIT_CFG			0x370	/* step 50 mA, max 3 A */
 #define USBIN_INT_RT_STS			0x310
 #define  USBIN_PLUGIN_RT_STS			BIT(4)
+
+/*
+ * Step sizes and limits, from the vendor's smb5_pmi632_params. The float
+ * voltage counts up from 3.6 V; the two current fields count from zero.
+ */
+#define PMI632_FCC_STEP_UA			50000
+#define PMI632_FCC_MAX_UA			3000000
+#define PMI632_FV_STEP_UV			10000
+#define PMI632_FV_MIN_UV			3600000
+#define PMI632_FV_MAX_UV			4800000
+#define PMI632_ICL_STEP_UA			50000
+#define PMI632_ICL_MAX_UA			3000000
 
 /* BATTERY_CHARGER_STATUS_1 charge states */
 enum {
@@ -196,6 +215,81 @@ static int pmi632_charge_status(struct pmi632_charger *chg, int *status)
 	}
 }
 
+/*
+ * The three configuration registers are all a count of a fixed step, so they
+ * share these helpers. Reading back what was written rather than caching it
+ * keeps sysfs honest about what the hardware actually took: the field is
+ * narrower than the range userspace may ask for, and a request that does not
+ * land on a step boundary is rounded down.
+ */
+static int pmi632_read_step(struct pmi632_charger *chg, unsigned int reg,
+			    unsigned int step, unsigned int base, int *val)
+{
+	unsigned int v;
+	int ret;
+
+	ret = regmap_read(chg->regmap, chg->base + reg, &v);
+	if (ret)
+		return ret;
+
+	*val = base + v * step;
+	return 0;
+}
+
+static int pmi632_write_step(struct pmi632_charger *chg, unsigned int reg,
+			     unsigned int step, unsigned int base,
+			     unsigned int max, int val)
+{
+	if (val < (int)base)
+		return -EINVAL;
+
+	val = min_t(unsigned int, val, max);
+
+	return regmap_write(chg->regmap, chg->base + reg,
+			    (val - base) / step);
+}
+
+/*
+ * Only AUTO and INHIBIT_CHARGE are offered. The hardware can stop charging, but
+ * it cannot run the system off the charger while deliberately draining the
+ * cell, so FORCE_DISCHARGE is not advertised rather than being accepted and
+ * quietly doing something else.
+ */
+static int pmi632_get_behaviour(struct pmi632_charger *chg, int *val)
+{
+	unsigned int v;
+	int ret;
+
+	ret = regmap_read(chg->regmap, chg->base + CHGR_CHARGING_ENABLE_CMD, &v);
+	if (ret)
+		return ret;
+
+	*val = (v & CHARGING_ENABLE_CMD_BIT) ?
+		POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO :
+		POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE;
+	return 0;
+}
+
+static int pmi632_set_behaviour(struct pmi632_charger *chg, int val)
+{
+	unsigned int en;
+
+	switch (val) {
+	case POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO:
+		en = CHARGING_ENABLE_CMD_BIT;
+		break;
+	case POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE:
+		en = 0;
+		break;
+	default:
+		return -EINVAL;
+	}
+
+	return regmap_update_bits(chg->regmap,
+				  chg->base + CHGR_CHARGING_ENABLE_CMD,
+				  CHARGING_ENABLE_CMD_BIT, en);
+}
+
 static int pmi632_usb_get_property(struct power_supply *psy,
 				   enum power_supply_property psp,
 				   union power_supply_propval *val)
@@ -209,8 +303,60 @@ static int pmi632_usb_get_property(struct power_supply *psy,
 		return pmi632_usb_present(chg, &val->intval);
 	case POWER_SUPPLY_PROP_STATUS:
 		return pmi632_charge_status(chg, &val->intval);
+	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
+		return pmi632_get_behaviour(chg, &val->intval);
+	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX:
+		return pmi632_read_step(chg, CHGR_FAST_CHARGE_CURRENT_CFG,
+					PMI632_FCC_STEP_UA, 0, &val->intval);
+	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE_MAX:
+		return pmi632_read_step(chg, CHGR_FLOAT_VOLTAGE_CFG,
+					PMI632_FV_STEP_UV, PMI632_FV_MIN_UV,
+					&val->intval);
+	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
+		return pmi632_read_step(chg, USBIN_CURRENT_LIMIT_CFG,
+					PMI632_ICL_STEP_UA, 0, &val->intval);
 	default:
 		return -EINVAL;
+	}
+}
+
+static int pmi632_usb_set_property(struct power_supply *psy,
+				   enum power_supply_property psp,
+				   const union power_supply_propval *val)
+{
+	struct pmi632_charger *chg = power_supply_get_drvdata(psy);
+
+	switch (psp) {
+	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
+		return pmi632_set_behaviour(chg, val->intval);
+	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX:
+		return pmi632_write_step(chg, CHGR_FAST_CHARGE_CURRENT_CFG,
+					 PMI632_FCC_STEP_UA, 0,
+					 PMI632_FCC_MAX_UA, val->intval);
+	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE_MAX:
+		return pmi632_write_step(chg, CHGR_FLOAT_VOLTAGE_CFG,
+					 PMI632_FV_STEP_UV, PMI632_FV_MIN_UV,
+					 PMI632_FV_MAX_UV, val->intval);
+	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
+		return pmi632_write_step(chg, USBIN_CURRENT_LIMIT_CFG,
+					 PMI632_ICL_STEP_UA, 0,
+					 PMI632_ICL_MAX_UA, val->intval);
+	default:
+		return -EINVAL;
+	}
+}
+
+static int pmi632_property_is_writeable(struct power_supply *psy,
+					enum power_supply_property psp)
+{
+	switch (psp) {
+	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
+	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX:
+	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE_MAX:
+	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
+		return 1;
+	default:
+		return 0;
 	}
 }
 
@@ -218,6 +364,10 @@ static const enum power_supply_property pmi632_usb_props[] = {
 	POWER_SUPPLY_PROP_ONLINE,
 	POWER_SUPPLY_PROP_PRESENT,
 	POWER_SUPPLY_PROP_STATUS,
+	POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR,
+	POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX,
+	POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE_MAX,
+	POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT,
 };
 
 static const struct power_supply_desc pmi632_usb_desc = {
@@ -226,6 +376,10 @@ static const struct power_supply_desc pmi632_usb_desc = {
 	.properties	= pmi632_usb_props,
 	.num_properties	= ARRAY_SIZE(pmi632_usb_props),
 	.get_property	= pmi632_usb_get_property,
+	.set_property	= pmi632_usb_set_property,
+	.property_is_writeable = pmi632_property_is_writeable,
+	.charge_behaviours = BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO) |
+			     BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE),
 };
 
 static irqreturn_t pmi632_usb_plugin_irq(int irq, void *data)
