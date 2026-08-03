@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-2.0-only
+
+config SSC_BRIDGE
+	tristate "Snapdragon Sensor Core to IIO bridge"
+	select IIO_BUFFER
+	select IIO_KFIFO_BUF
+	help
+	  Present sensors owned by the Snapdragon Sensor Core as IIO devices.
+
+	  On these SoCs the sensors hang off serial engines the applications
+	  processor is not allowed to touch, so they can only be reached by
+	  asking the sensor DSP over QRTR. This driver does not do that talking;
+	  it registers the IIO devices and takes samples from a userspace daemon
+	  through /dev/ssc-bridge, so ordinary sensor consumers do not have to
+	  speak the DSP's protocol.
+
+	  Say Y if this device's sensors are behind the sensor DSP.
