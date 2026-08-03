@@ -1625,3 +1625,11 @@
 		};
 	};
 };
+
+/*
+ * Hardware video decode and encode. The firmware is the device's own signed
+ * copy from the vendor partition -- see link_venus_firmware() in the harness.
+ */
+&venus {
+	status = "okay";
+};
