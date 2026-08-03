@@ -2688,6 +2688,44 @@
 						};
 					};
 				};
+
+				/*
+				 * FastRPC, and it is not only for compute offload.
+				 *
+				 * The sensor stack in msm/adsp/sensor_pd reads its
+				 * registry from /persist with ordinary fopen()/fread(),
+				 * and on Hexagon those calls are marshalled back to an
+				 * AP-side listener over this channel. Without it the
+				 * sensor PD's file layer never comes up and the DSP
+				 * registers no sensors at all -- every SUID lookup
+				 * returns an empty list, software sensors included.
+				 *
+				 * The stream ids are trinket's, from downstream
+				 * trinket.dtsi:1626 ("adsprpc-smd"); sm6115 is the same
+				 * LPASS generation but its ids belong to a different
+				 * SoC. No memory-region or qcom,vmids here: the driver
+				 * only wants those for the SDSP domain.
+				 */
+				fastrpc {
+					compatible = "qcom,fastrpc";
+					qcom,glink-channels = "fastrpcglink-apps-dsp";
+					label = "adsp";
+					qcom,non-secure-domain;
+					#address-cells = <1>;
+					#size-cells = <0>;
+
+					compute-cb@3 {
+						compatible = "qcom,fastrpc-compute-cb";
+						reg = <3>;
+						iommus = <&apps_smmu 0x0043 0x0>;
+					};
+
+					compute-cb@4 {
+						compatible = "qcom,fastrpc-compute-cb";
+						reg = <4>;
+						iommus = <&apps_smmu 0x0044 0x0>;
+					};
+				};
 			};
 		};
 
