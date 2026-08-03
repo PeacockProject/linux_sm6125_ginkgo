@@ -2002,6 +2002,18 @@
 			};
 		};
 
+		videocc: clock-controller@5b00000 {
+			compatible = "qcom,sm6125-videocc";
+			reg = <0x05b00000 0x10000>;
+
+			clocks = <&rpmcc RPM_SMD_XO_CLK_SRC>,
+				 <&sleep_clk>;
+			clock-names = "bi_tcxo", "sleep_clk";
+
+			#clock-cells = <1>;
+			#power-domain-cells = <1>;
+		};
+
 		dispcc: clock-controller@5f00000 {
 			compatible = "qcom,sm6125-dispcc";
 			reg = <0x05f00000 0x20000>;
