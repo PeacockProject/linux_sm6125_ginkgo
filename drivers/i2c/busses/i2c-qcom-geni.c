@@ -1123,6 +1123,7 @@ static int geni_i2c_probe(struct platform_device *pdev)
 	gi2c->adap.dev.of_node = dev->of_node;
 	strscpy(gi2c->adap.name, "Geni-I2C", sizeof(gi2c->adap.name));
 
+	dev_err(dev, "GENIDBG step: icc_get\n");
 	ret = geni_icc_get(&gi2c->se, desc ? desc->icc_ddr : "qup-memory");
 	if (ret)
 		return ret;
@@ -1136,14 +1137,17 @@ static int geni_i2c_probe(struct platform_device *pdev)
 	if (!desc || desc->icc_ddr)
 		gi2c->se.icc_paths[GENI_TO_DDR].avg_bw = Bps_to_icc(gi2c->clk_freq_out);
 
+	dev_err(dev, "GENIDBG step: icc_set_bw\n");
 	ret = geni_icc_set_bw(&gi2c->se);
 	if (ret)
 		return ret;
 
+	dev_err(dev, "GENIDBG step: clk_prepare_enable(core)\n");
 	ret = clk_prepare_enable(gi2c->core_clk);
 	if (ret)
 		return ret;
 
+	dev_err(dev, "GENIDBG step: resources_on\n");
 	ret = geni_se_resources_on(&gi2c->se);
 	if (ret) {
 		dev_err_probe(dev, ret, "Error turning on resources\n");
@@ -1184,6 +1188,7 @@ static int geni_i2c_probe(struct platform_device *pdev)
 	if (desc && desc->no_dma_support)
 		gi2c->no_dma = true;
 
+	dev_err(dev, "GENIDBG step: resources_off\n");
 	clk_disable_unprepare(gi2c->core_clk);
 	ret = geni_se_resources_off(&gi2c->se);
 	if (ret) {
@@ -1200,6 +1205,7 @@ static int geni_i2c_probe(struct platform_device *pdev)
 	pm_runtime_use_autosuspend(gi2c->se.dev);
 	pm_runtime_enable(gi2c->se.dev);
 
+	dev_err(dev, "GENIDBG step: add_adapter\n");
 	ret = i2c_add_adapter(&gi2c->adap);
 	if (ret) {
 		dev_err_probe(dev, ret, "Error adding i2c adapter\n");
@@ -1207,7 +1213,7 @@ static int geni_i2c_probe(struct platform_device *pdev)
 		goto err_dma;
 	}
 
-	dev_dbg(dev, "Geni-I2C adaptor successfully added\n");
+	dev_err(dev, "GENIDBG step: probe complete\n");
 
 	return ret;
 

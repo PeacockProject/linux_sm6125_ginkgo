@@ -706,7 +706,6 @@
  * both firmware-clocked register reads out of probe was necessary and is not
  * sufficient.
  */
-
 &i2c1 {
 	status = "okay";
 
