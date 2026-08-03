@@ -828,6 +828,17 @@
 };
 
 &tlmm {
+	/*
+	 * Do not lift this. These are the complete qup00 (SE0) and qup11 (SE6)
+	 * pin blocks, and removing the reservation does not boot: pinctrl-msm
+	 * reads every non-reserved pin's registers when it registers the gpio
+	 * chip, and on these it never gets an answer. Tested, once.
+	 *
+	 * That also answers what the reservation means. SE0 and SE6 are the only
+	 * two I2C-capable engines this board does not use, and their bus numbers
+	 * are the two the sensor registry gives -- so the sensor bus is one of
+	 * them, and it is not the AP's to drive. See MAINLINING.md entry 129.
+	 */
 	gpio-reserved-ranges = <0 4>, <30 4>;
 
 	mdss_default: mdss-default-state {
