@@ -146,6 +146,13 @@ int q6dsp_clock_dev_probe(struct platform_device *pdev)
 	cc->dev = dev;
 	q6dsp_clks = desc->clks;
 
+	/*
+	 * Set drvdata before registering any clock: devm_clk_hw_register() can
+	 * call clk_q6dsp_prepare(), which looks the container up with
+	 * dev_get_drvdata().
+	 */
+	dev_set_drvdata(dev, cc);
+
 	for (i = 0; i < desc->num_clks; i++) {
 		unsigned int id = q6dsp_clks[i].clk_id;
 		struct clk_init_data init = {
@@ -177,8 +184,6 @@ int q6dsp_clock_dev_probe(struct platform_device *pdev)
 	ret = devm_of_clk_add_hw_provider(dev, q6dsp_of_clk_hw_get, cc);
 	if (ret)
 		return ret;
-
-	dev_set_drvdata(dev, cc);
 
 	return 0;
 }
