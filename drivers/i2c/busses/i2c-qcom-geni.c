@@ -12,7 +12,9 @@
 #include <linux/io.h>
 #include <linux/module.h>
 #include <linux/of.h>
+#include <linux/pinctrl/consumer.h>
 #include <linux/platform_device.h>
+#include <linux/moduleparam.h>
 #include <linux/pm_runtime.h>
 #include <linux/soc/qcom/geni-se.h>
 #include <linux/spinlock.h>
@@ -1008,16 +1010,60 @@ static int geni_i2c_init_se(struct geni_i2c_dev *gi2c)
 	bool fifo_disable;
 	int proto, ret;
 
-	proto = geni_se_read_proto(&gi2c->se);
-	if (proto == GENI_SE_INVALID_PROTO) {
+	/*
+	 * Where the platform programs its own serial engines, program first and
+	 * ask afterwards.
+	 *
+	 * Every geni driver reads GENI_FW_REVISION_RO to decide whether firmware
+	 * is needed, and treats an all-ones result as "blank". That assumes the
+	 * read completes. On an engine the bootloader never programmed it does
+	 * not: the access does not return, and it takes the config bus with it,
+	 * so there is no rcu stall, no console output and no way to say what
+	 * happened -- the machine simply stops. Bisecting the probe from
+	 * userspace put it on exactly this read, with the pinmux, the clocks and
+	 * the interconnect vote all applied and harmless.
+	 *
+	 * A wrapper carrying "firmware-name" is telling us the bootloader did
+	 * not do this and Linux must, so there is nothing to learn from asking
+	 * first. Load, then read back to confirm what we programmed. Engines the
+	 * bootloader did set up answer either way, and reloading matching
+	 * firmware on them is harmless.
+	 */
+	if (dev->parent && device_property_present(dev->parent, "firmware-name")) {
 		ret = geni_load_se_firmware(&gi2c->se, GENI_SE_I2C);
 		if (ret) {
 			dev_err(dev, "i2c firmware load failed: %d\n", ret);
 			return ret;
 		}
-	} else if (proto != GENI_SE_I2C) {
-		dev_err(dev, "Invalid proto %d\n", proto);
-		return -ENXIO;
+
+		/*
+		 * The loader ends with geni_se_resources_off(), which selects
+		 * the sleep pinctrl state. Clock refcounts survive that, but
+		 * the pin state is not refcounted, so the caller's resources
+		 * are left with the pins unmuxed and the first transfer after
+		 * a firmware load runs on pins that are not I2C.
+		 */
+		pinctrl_pm_select_default_state(dev);
+
+		proto = geni_se_read_proto(&gi2c->se);
+		if (proto != GENI_SE_I2C) {
+			dev_err(dev, "proto is %d after loading i2c firmware\n",
+				proto);
+			return -ENXIO;
+		}
+	} else {
+		proto = geni_se_read_proto(&gi2c->se);
+		if (proto == GENI_SE_INVALID_PROTO) {
+			ret = geni_load_se_firmware(&gi2c->se, GENI_SE_I2C);
+			if (ret) {
+				dev_err(dev, "i2c firmware load failed: %d\n", ret);
+				return ret;
+			}
+			pinctrl_pm_select_default_state(dev);
+		} else if (proto != GENI_SE_I2C) {
+			dev_err(dev, "Invalid proto %d\n", proto);
+			return -ENXIO;
+		}
 	}
 
 	if (desc && desc->no_dma_support)
@@ -1056,6 +1102,13 @@ static int geni_i2c_init_se(struct geni_i2c_dev *gi2c)
 	dev_dbg(dev, "i2c fifo/se-dma mode. fifo depth:%d\n", tx_depth);
 	return 0;
 }
+
+/*
+ * LOCAL DEBUG, not for upstream. Stop probe after step N so userspace can
+ * bisect a stall that leaves no trace: see the comment at its first use.
+ */
+static int geni_dbg_stop;
+module_param(geni_dbg_stop, int, 0644);
 
 static int geni_i2c_probe(struct platform_device *pdev)
 {
@@ -1123,6 +1176,17 @@ static int geni_i2c_probe(struct platform_device *pdev)
 	gi2c->adap.dev.of_node = dev->of_node;
 	strscpy(gi2c->adap.name, "Geni-I2C", sizeof(gi2c->adap.name));
 
+	/*
+	 * LOCAL DEBUG. An engine this board does not use stalls somewhere below
+	 * and takes the whole config bus with it -- no console output survives,
+	 * so the kernel cannot say where it died. Userspace can: it sets this
+	 * before each bind, so the last value it announced is the step that did
+	 * it. Each stop point returns success with the engine half set up, which
+	 * is fine because the run is thrown away either way.
+	 */
+	if (geni_dbg_stop == 1)
+		return 0;
+
 	dev_err(dev, "GENIDBG step: icc_get\n");
 	ret = geni_icc_get(&gi2c->se, desc ? desc->icc_ddr : "qup-memory");
 	if (ret)
@@ -1142,16 +1206,103 @@ static int geni_i2c_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
+	if (geni_dbg_stop == 2)
+		return 0;
+
 	dev_err(dev, "GENIDBG step: clk_prepare_enable(core)\n");
 	ret = clk_prepare_enable(gi2c->core_clk);
 	if (ret)
 		return ret;
+
+	/*
+	 * Rates only, no engine access. clk_get_rate() recalculates from the
+	 * clock controller's own registers, which are always clocked, so this
+	 * is safe on an engine that cannot be touched at all. An engine clock
+	 * parked at zero would explain why its register block never answers.
+	 */
+	dev_err(dev, "GENIDBG rates: se=%lu core=%lu\n",
+		clk_get_rate(gi2c->se.clk), clk_get_rate(gi2c->core_clk));
+
+	if (geni_dbg_stop == 3)
+		return 0;
+
+	/*
+	 * LOCAL DEBUG. Step 7 with a rate set on the engine clock first. Nothing
+	 * in this driver or in geni_se_resources_on() ever sets one, so an
+	 * engine whose RCG the bootloader left parked is enabled at zero Hz.
+	 */
+	if (geni_dbg_stop == 8) {
+		dev_err(dev, "GENIDBG step: clk_set_rate(se, 19.2M) = %d\n",
+			clk_set_rate(gi2c->se.clk, 19200000));
+		dev_err(dev, "GENIDBG rates now: se=%lu\n",
+			clk_get_rate(gi2c->se.clk));
+
+		ret = geni_se_resources_on(&gi2c->se);
+		if (ret) {
+			dev_err(dev, "GENIDBG resources_on after set_rate: %d\n", ret);
+			goto err_clk;
+		}
+		dev_err(dev, "GENIDBG step: loading firmware with a clocked engine\n");
+		ret = geni_load_se_firmware(&gi2c->se, GENI_SE_I2C);
+		dev_err(dev, "GENIDBG step: firmware load returned %d\n", ret);
+		if (!ret) {
+			pinctrl_pm_select_default_state(dev);
+			dev_err(dev, "GENIDBG step: proto now reads %d\n",
+				geni_se_read_proto(&gi2c->se));
+		}
+		return 0;
+	}
+
+	/*
+	 * LOCAL DEBUG. Split out of geni_se_resources_on() below so the pinmux
+	 * can be told apart from the clocks: downstream never applies the pinmux
+	 * for an engine it does not use, and that is the single largest
+	 * difference between the two probes.
+	 */
+	if (geni_dbg_stop == 4) {
+		dev_err(dev, "GENIDBG step: pinctrl default only\n");
+		pinctrl_pm_select_default_state(dev);
+		return 0;
+	}
 
 	dev_err(dev, "GENIDBG step: resources_on\n");
 	ret = geni_se_resources_on(&gi2c->se);
 	if (ret) {
 		dev_err_probe(dev, ret, "Error turning on resources\n");
 		goto err_clk;
+	}
+
+	if (geni_dbg_stop == 5)
+		return 0;
+
+	/*
+	 * LOCAL DEBUG. The first register touch, done deliberately here rather
+	 * than left to the first transfer, to separate "the engine's clocks and
+	 * pins are safe" from "reading an unprogrammed engine is not".
+	 */
+	if (geni_dbg_stop == 6) {
+		dev_err(dev, "GENIDBG step: about to read FW_REVISION_RO\n");
+		dev_err(dev, "GENIDBG step: proto reads %d\n",
+			geni_se_read_proto(&gi2c->se));
+		return 0;
+	}
+
+	/*
+	 * LOCAL DEBUG. The other way round: program the engine first and only
+	 * then ask it what it is. The loader sets the wrapper's clock-gating
+	 * bits before it touches an engine register, which the bare read at
+	 * step 6 does not.
+	 */
+	if (geni_dbg_stop == 7) {
+		dev_err(dev, "GENIDBG step: loading firmware without reading proto\n");
+		ret = geni_load_se_firmware(&gi2c->se, GENI_SE_I2C);
+		dev_err(dev, "GENIDBG step: firmware load returned %d\n", ret);
+		if (!ret) {
+			pinctrl_pm_select_default_state(dev);
+			dev_err(dev, "GENIDBG step: proto now reads %d\n",
+				geni_se_read_proto(&gi2c->se));
+		}
+		return 0;
 	}
 
 	/*

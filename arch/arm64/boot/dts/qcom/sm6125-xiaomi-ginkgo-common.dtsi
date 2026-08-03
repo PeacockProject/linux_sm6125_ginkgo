@@ -410,12 +410,38 @@
  *	};
  */
 /*
- * ONE bus at a time. Enabling several unused SEs wedges a CPU during boot --
- * observed with no scanning at all, just status="okay" on i2c0/2/5/6/7/8:
- * rcu_preempt stall, CPU unresponsive to NMI. So the GENI probe itself hangs
- * on an SE this board does not power or pin, not our probing. Uncomment
- * exactly one candidate per boot.
+ * All six candidates at once.
+ *
+ * Enabling more than one wedged a CPU during boot while the I2C driver was
+ * built in: the probe of an SE this board does not pin or power hangs, and it
+ * hangs before there is any way to say so. Built as a module and loaded from
+ * the harness once the console is up, nothing binds at boot no matter how many
+ * nodes are enabled, so the whole candidate set can be tried in one run and
+ * the engine that stalls is the one missing from the bound list afterwards.
  */
+&i2c0 {
+	status = "okay";
+};
+
+&i2c2 {
+	status = "okay";
+};
+
+&i2c5 {
+	status = "okay";
+};
+
+&i2c6 {
+	status = "okay";
+};
+
+&i2c7 {
+	status = "okay";
+};
+
+&i2c8 {
+	status = "okay";
+};
 
 &qupv3_id_0 {
 	status = "okay";
