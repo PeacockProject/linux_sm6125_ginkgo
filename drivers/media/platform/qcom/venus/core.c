@@ -995,6 +995,62 @@ static const struct venus_resources sc7180_res = {
 	.enc_nodename = "video-encoder",
 };
 
+/*
+ * SM6125 is the same AR50 generation as sc7180 with a single vcodec core, so
+ * the tables below are sc7180's shape with this part's own numbers: the rates
+ * are downstream's qcom,allowed-clock-rates, which top out at 460MHz, and the
+ * bandwidth figures are scaled to match. It has no 4K decode.
+ */
+static const struct freq_tbl sm6125_freq_table[] = {
+	{  0, 460000000 },
+	{  0, 380000000 },
+	{  0, 300000000 },
+	{  0, 240000000 },
+	{  0, 133330000 },
+};
+
+static const struct bw_tbl sm6125_bw_table_enc[] = {
+	{  489600,  451000, 0, 0, 0 },	/* 1920x1080@60 */
+	{  244800,  234000, 0, 0, 0 },	/* 1920x1080@30 */
+};
+
+static const struct bw_tbl sm6125_bw_table_dec[] = {
+	{  489600,  865000, 0, 1146000, 0 },	/* 1920x1080@60 */
+	{  244800,  530000, 0,  583000, 0 },	/* 1920x1080@30 */
+};
+
+static const struct venus_resources sm6125_res = {
+	.freq_tbl = sm6125_freq_table,
+	.freq_tbl_size = ARRAY_SIZE(sm6125_freq_table),
+	.bw_tbl_enc = sm6125_bw_table_enc,
+	.bw_tbl_enc_size = ARRAY_SIZE(sm6125_bw_table_enc),
+	.bw_tbl_dec = sm6125_bw_table_dec,
+	.bw_tbl_dec_size = ARRAY_SIZE(sm6125_bw_table_dec),
+	.clks = {"core", "iface", "bus" },
+	.clks_num = 3,
+	.vcodec0_clks = { "vcodec0_core", "vcodec0_bus" },
+	.vcodec_clks_num = 2,
+	.vcodec_pmdomains = (const char *[]) { "venus", "vcodec0" },
+	.vcodec_pmdomains_num = 2,
+	.opp_pmdomain = (const char *[]) { "cx" },
+	.opp_pmdomain_num = 1,
+	.vcodec_num = 1,
+	.hfi_version = HFI_VERSION_4XX,
+	.vpu_version = VPU_VERSION_AR50,
+	.vmem_id = VIDC_RESOURCE_NONE,
+	.vmem_size = 0,
+	.vmem_addr = 0,
+	.dma_mask = 0xe0000000 - 1,
+	.cp_start = 0,
+	.cp_size = 0x70800000,
+	.cp_nonpixel_start = 0x1000000,
+	.cp_nonpixel_size = 0x24800000,
+	.fwname = "qcom/venus-5.4/venus.mbn",
+	.dec_nodename = "video-decoder",
+	.enc_nodename = "video-encoder",
+};
+
+
 #if (!IS_ENABLED(CONFIG_VIDEO_QCOM_IRIS))
 static const struct freq_tbl sm8250_freq_table[] = {
 	{ 0, 444000000 },
@@ -1177,6 +1233,7 @@ static const struct of_device_id venus_dt_match[] = {
 	{ .compatible = "qcom,msm8998-venus", .data = &msm8998_res, },
 	{ .compatible = "qcom,qcm2290-venus", .data = &qcm2290_res, },
 	{ .compatible = "qcom,sc7180-venus", .data = &sc7180_res, },
+	{ .compatible = "qcom,sm6125-venus", .data = &sm6125_res, },
 	{ .compatible = "qcom,sdm660-venus", .data = &sdm660_res, },
 	{ .compatible = "qcom,sdm845-venus", .data = &sdm845_res, },
 	{ .compatible = "qcom,sdm845-venus-v2", .data = &sdm845_res_v2, },
