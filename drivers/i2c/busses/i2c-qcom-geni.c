@@ -1205,8 +1205,9 @@ static int geni_i2c_probe(struct platform_device *pdev)
 	pm_runtime_use_autosuspend(gi2c->se.dev);
 	pm_runtime_enable(gi2c->se.dev);
 
-	dev_err(dev, "GENIDBG step: add_adapter\n");
+	dev_err(dev, "GENIDBG step: add_adapter enter\n");
 	ret = i2c_add_adapter(&gi2c->adap);
+	dev_err(dev, "GENIDBG step: add_adapter returned %d\n", ret);
 	if (ret) {
 		dev_err_probe(dev, ret, "Error adding i2c adapter\n");
 		pm_runtime_disable(gi2c->se.dev);
