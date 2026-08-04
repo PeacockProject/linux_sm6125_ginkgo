@@ -695,6 +695,15 @@ static void gs_close(struct tty_struct *tty, struct file *file)
 	struct gs_port *port = tty->driver_data;
 	struct gserial	*gser;
 
+	/*
+	 * __tty_hangup() already called ->close() once for every file it hung
+	 * up, and replaced their f_op with hung_up_tty_fops. The tty_release()
+	 * that follows when those tasks exit must not be counted a second
+	 * time, or port.count underflows and we WARN below.
+	 */
+	if (tty_hung_up_p(file))
+		return;
+
 	spin_lock_irq(&port->port_lock);
 
 	if (port->port.count != 1) {
