@@ -50,6 +50,16 @@
 			status = "disabled";
 		};
 
+		pmi632_charger: charger@1000 {
+			compatible = "qcom,pmi632-charger";
+			reg = <0x1000>;
+
+			interrupts = <0x2 0x13 0x4 IRQ_TYPE_EDGE_BOTH>;
+			interrupt-names = "usb-plugin";
+
+			status = "disabled";
+		};
+
 		pmi632_typec: typec@1500 {
 			compatible = "qcom,pmi632-typec";
 			reg = <0x1500>;
@@ -185,6 +195,13 @@
 		#address-cells = <1>;
 		#size-cells = <0>;
 
+		pmi632_flash: led-controller@d300 {
+			compatible = "qcom,pmi632-flash-led", "qcom,spmi-flash-led";
+			reg = <0xd300>;
+
+			status = "disabled";
+		};
+
 		pmi632_lpg: pwm {
 			compatible = "qcom,pmi632-lpg";
 
@@ -203,6 +220,25 @@
 			compatible = "qcom,pmi632-vib";
 			reg = <0x5700>;
 			status = "disabled";
+		};
+
+		pmi632_lcdb: lcdb@ec00 {
+			compatible = "qcom,pmi632-lcdb";
+			reg = <0xec00>;
+
+			regulators {
+				lcdb_ldo: ldo {
+					regulator-name = "lcdb_ldo";
+					regulator-min-microvolt = <4000000>;
+					regulator-max-microvolt = <6000000>;
+				};
+
+				lcdb_ncp: ncp {
+					regulator-name = "lcdb_ncp";
+					regulator-min-microvolt = <4000000>;
+					regulator-max-microvolt = <6000000>;
+				};
+			};
 		};
 	};
 };
