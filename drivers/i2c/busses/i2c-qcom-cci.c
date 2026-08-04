@@ -821,6 +821,7 @@ static const struct of_device_id cci_dt_match[] = {
 	{ .compatible = "qcom,msm8226-cci", .data = &cci_v1_data},
 	{ .compatible = "qcom,msm8953-cci", .data = &cci_msm8953_data},
 	{ .compatible = "qcom,msm8974-cci", .data = &cci_v1_5_data},
+	{ .compatible = "qcom,sm6125-cci", .data = &cci_v2_data},
 	{ .compatible = "qcom,msm8996-cci", .data = &cci_v2_data},
 
 
