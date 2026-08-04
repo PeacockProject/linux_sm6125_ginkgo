@@ -80,6 +80,28 @@ config VIDEO_GC0310
 	  To compile this driver as a module, choose M here: the
 	  module will be called gc0310.
 
+config VIDEO_GC2375H
+	tristate "Galaxycore GC2375H sensor support"
+	depends on I2C && VIDEO_DEV
+	select MEDIA_CONTROLLER
+	select VIDEO_V4L2_SUBDEV_API
+	select V4L2_CCI_I2C
+	select V4L2_FWNODE
+	help
+	  This is a Video4Linux2 sensor-level driver for the Galaxycore
+	  GC2375H 2 Mpixel camera sensor.
+
+config VIDEO_GC02M1
+	tristate "Galaxycore GC02M1 sensor support"
+	depends on I2C && VIDEO_DEV
+	select MEDIA_CONTROLLER
+	select VIDEO_V4L2_SUBDEV_API
+	select V4L2_CCI_I2C
+	select V4L2_FWNODE
+	help
+	  This is a Video4Linux2 sensor-level driver for the Galaxycore
+	  GC02M1 2 Mpixel camera sensor.
+
 config VIDEO_GC05A2
 	tristate "GalaxyCore gc05a2 sensor support"
 	select V4L2_CCI_I2C
@@ -780,6 +802,34 @@ config VIDEO_S5K3M5
 
 	  To compile this driver as a module, choose M here: the
 	  module will be called s5k3m5.
+
+config VIDEO_S5KGM1
+	tristate "Samsung S5KGM1SP sensor support"
+	depends on I2C && VIDEO_DEV
+	select MEDIA_CONTROLLER
+	select VIDEO_V4L2_SUBDEV_API
+	select V4L2_CCI_I2C
+	select V4L2_FWNODE
+	help
+	  This is a Video4Linux2 sensor-level driver for the Samsung
+	  S5KGM1SP 48 Mpixel camera sensor.
+
+	  To compile this driver as a module, choose M here: the
+	  module will be called s5kgm1.
+
+config VIDEO_S5K4H7
+	tristate "Samsung S5K4H7 sensor support"
+	depends on I2C && VIDEO_DEV
+	select MEDIA_CONTROLLER
+	select VIDEO_V4L2_SUBDEV_API
+	select V4L2_CCI_I2C
+	select V4L2_FWNODE
+	help
+	  This is a Video4Linux2 sensor-level driver for the Samsung
+	  S5K4H7 8 Mpixel camera sensor.
+
+	  To compile this driver as a module, choose M here: the
+	  module will be called s5k4h7.
 
 config VIDEO_S5K5BAF
 	tristate "Samsung S5K5BAF sensor support"
