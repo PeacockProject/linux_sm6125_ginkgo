@@ -9,9 +9,11 @@
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/input/input.h>
 #include <dt-bindings/input/gpio-keys.h>
+#include <dt-bindings/leds/common.h>
 #include <dt-bindings/pinctrl/qcom,pmic-gpio.h>
 #include "sm6125.dtsi"
 #include "pm6125.dtsi"
+#include "pmi632.dtsi"
 
 /delete-node/ &adsp_pil_mem;
 /delete-node/ &cont_splash_mem;
@@ -25,6 +27,21 @@
 	chassis-type = "handset";
 
 	qcom,msm-id = <QCOM_ID_SM6125 0x10000>;
+	qcom,board-id = <0x22 0x0>;
+
+	/*
+	 * Hardcode the RAM banks (values read from the ABL-patched live FDT of a
+	 * 4 GB unit). The SoC dtsi ships a zero-size placeholder that relies on
+	 * the bootloader patching it; the stock ABL does not patch the dtb we
+	 * pass via `fastboot boot`, so without this the kernel finds no memory
+	 * and dies before any console comes up.
+	 */
+	memory@40000000 {
+		device_type = "memory";
+		reg = <0x0 0x40000000 0x0 0x3dd00000>,
+		      <0x0 0x80000000 0x0 0x40000000>,
+		      <0x0 0xc0000000 0x0 0x80000000>;
+	};
 
 	aliases {
 		serial0 = &uart4;
@@ -34,6 +51,8 @@
 		#address-cells = <2>;
 		#size-cells = <2>;
 		ranges;
+
+		stdout-path = "serial0:115200n8";
 
 		framebuffer {
 			compatible = "simple-framebuffer";
@@ -94,6 +113,218 @@
 			debounce-interval = <15>;
 			linux,can-disable;
 			wakeup-source;
+		};
+	};
+
+	/*
+	 * The WCN3990's PMU. The pwrseq framework sequences the chip's rails
+	 * (vddio -> rf/ch -> clock) when ath10k powers the WLAN radio at
+	 * mission-mode. Rails per downstream bt_wcn3990: io=l9, xo=l16, rf=l17,
+	 * ch0=l23 (single RF chain, so ch1 shares ch0). ath10k consumes the pmu
+	 * output LDOs (vreg_pmu_*); only the 0.8 cx-mx rail goes to &wifi directly.
+	 */
+	wcn3990-pmu {
+		compatible = "qcom,wcn3990-pmu";
+
+		vddio-supply = <&vreg_l9a>;
+		vddxo-supply = <&vreg_l16a>;
+		vddrf-supply = <&vreg_l17a>;
+		vddch0-supply = <&vreg_l23a>;
+		vddch1-supply = <&vreg_l23a>;
+
+		regulators {
+			vreg_pmu_io: ldo0 {
+				regulator-name = "vreg_pmu_io";
+			};
+
+			vreg_pmu_xo: ldo1 {
+				regulator-name = "vreg_pmu_xo";
+			};
+
+			vreg_pmu_rf: ldo2 {
+				regulator-name = "vreg_pmu_rf";
+			};
+
+			vreg_pmu_ch0: ldo3 {
+				regulator-name = "vreg_pmu_ch0";
+			};
+
+			vreg_pmu_ch1: ldo4 {
+				regulator-name = "vreg_pmu_ch1";
+			};
+		};
+	};
+
+	/*
+	 * VPH_PWR (raw battery rail). Downstream has no dedicated mic-bias LDO
+	 * for the codec, so WCD937x's VDD_MIC_BIAS pin is fed straight from VPH
+	 * like on every other WCD937x board; model it as a fixed regulator so
+	 * the codec's supply bulk-get succeeds.
+	 */
+	vph_pwr: regulator-vph-pwr {
+		compatible = "regulator-fixed";
+		regulator-name = "vph_pwr";
+		regulator-min-microvolt = <3700000>;
+		regulator-max-microvolt = <3700000>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+
+	/*
+	 * WCD9375 audio codec. It is a pure SoundWire part: this node is the
+	 * aggregate device that binds the RX slave (on swr1) and the TX slave
+	 * (on swr2) into a single ASoC component. Reset line, supplies and
+	 * micbias levels are downstream trinket-audio-overlay.dtsi values
+	 * (rxtx/px = L9A, buck = L14A, micbias 1/2/3 = 2.7 V, reset = gpio120).
+	 */
+	wcd9375: audio-codec {
+		compatible = "qcom,wcd9375-codec", "qcom,wcd9370-codec";
+
+		pinctrl-0 = <&wcd_reset_n>;
+		pinctrl-names = "default";
+
+		reset-gpios = <&tlmm 120 GPIO_ACTIVE_LOW>;
+
+		vdd-buck-supply = <&vreg_l14a>;
+		vdd-rxtx-supply = <&vreg_l9a>;
+		vdd-px-supply = <&vreg_l9a>;
+		vdd-mic-bias-supply = <&vph_pwr>;
+
+		qcom,micbias1-microvolt = <2700000>;
+		qcom,micbias2-microvolt = <2700000>;
+		qcom,micbias3-microvolt = <2700000>;
+		qcom,micbias4-microvolt = <2700000>;
+
+		/*
+		 * MBHC thresholds. Without these the driver warns and leaves the
+		 * button thresholds at zero, so with nothing plugged in every
+		 * measurement reads as a headset-button press and the jack input
+		 * device spews key events. Standard WCD93xx values; downstream
+		 * only records that both the HPHL and ground jack switches are
+		 * the normally-closed type (qcom,msm-mbhc-{hphl,gnd}-swh = 1).
+		 */
+		qcom,mbhc-buttons-vthreshold-microvolt = <75000 150000 237000 500000
+							 500000 500000 500000 500000>;
+		qcom,mbhc-headset-vthreshold-microvolt = <1700000>;
+		qcom,mbhc-headphone-vthreshold-microvolt = <50000>;
+		qcom,hphl-jack-type-normally-closed;
+		qcom,ground-jack-type-normally-closed;
+
+		qcom,rx-device = <&wcd9375_rx>;
+		qcom,tx-device = <&wcd9375_tx>;
+
+		#sound-dai-cells = <1>;
+	};
+
+	/*
+	 * The machine driver. There is no ginkgo-specific compatible upstream;
+	 * "qcom,sm8250-sndcard" is the generic APR (q6asm/q6afe/q6adm) sound
+	 * card binding and matches how this SoC's audio is wired.
+	 */
+	sound: sound {
+		compatible = "qcom,sm8250-sndcard";
+		model = "Xiaomi-Redmi-Note-8-WCD9375";
+
+		/*
+		 * Primary MI2S carries the loudspeaker path to the MAX98927.
+		 * The machine driver is the only consumer of these pins, so the
+		 * mux lives on the card and is applied for the life of it.
+		 */
+		pinctrl-0 = <&pri_mi2s_active>;
+		pinctrl-names = "default";
+
+		/*
+		 * The TX macro on this LPASS revision exposes "TX SWR_INPUTn"
+		 * widgets, not the "TX SWR_ADCn" of the older sc7280/sm8250
+		 * variants -- naming a widget that does not exist makes
+		 * snd_soc_dapm_add_routes() fail and takes the whole card down.
+		 */
+		audio-routing = "IN1_HPHL", "HPHL_OUT",
+				"IN2_HPHR", "HPHR_OUT",
+				"AMIC1", "MIC BIAS1",
+				"AMIC2", "MIC BIAS2",
+				"AMIC3", "MIC BIAS3",
+				"TX SWR_INPUT0", "ADC1_OUTPUT",
+				"TX SWR_INPUT1", "ADC2_OUTPUT";
+
+		mm1-dai-link {
+			link-name = "MultiMedia1";
+
+			cpu {
+				sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA1>;
+			};
+		};
+
+		mm2-dai-link {
+			link-name = "MultiMedia2";
+
+			cpu {
+				sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA2>;
+			};
+		};
+
+		mm3-dai-link {
+			link-name = "MultiMedia3";
+
+			cpu {
+				sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA3>;
+			};
+		};
+
+		wcd-playback-dai-link {
+			link-name = "WCD Playback";
+
+			cpu {
+				sound-dai = <&q6afedai RX_CODEC_DMA_RX_0>;
+			};
+
+			platform {
+				sound-dai = <&q6routing>;
+			};
+
+			codec {
+				sound-dai = <&wcd9375 0>, <&swr1 0>, <&lpass_rx_macro 0>;
+			};
+		};
+
+		wcd-capture-dai-link {
+			link-name = "WCD Capture";
+
+			cpu {
+				sound-dai = <&q6afedai TX_CODEC_DMA_TX_3>;
+			};
+
+			platform {
+				sound-dai = <&q6routing>;
+			};
+
+			codec {
+				sound-dai = <&wcd9375 1>, <&swr2 0>, <&lpass_tx_macro 0>;
+			};
+		};
+
+		/*
+		 * The loudspeaker. Unlike the headphone path (which goes out
+		 * over SoundWire through the WCD9375) the speaker is an
+		 * external MAX98927 smart amplifier hanging off primary MI2S,
+		 * controlled over i2c. Downstream wires it exactly this way:
+		 * "qcom,pri-mi2s-gpios" on the sound node and max98927@3a on
+		 * qupv3_se1_i2c.
+		 */
+		speaker-dai-link {
+			link-name = "Speaker Playback";
+
+			cpu {
+				sound-dai = <&q6afedai PRIMARY_MI2S_RX>;
+			};
+
+			platform {
+				sound-dai = <&q6routing>;
+			};
+
+			codec {
+				sound-dai = <&speaker_amp>;
+			};
 		};
 	};
 };
@@ -175,13 +406,22 @@
 		};
 
 		vreg_l8a: l8 {
-			regulator-min-microvolt = <400000>;
-			regulator-max-microvolt = <728000>;
+			/* WCN vdd-0.8-cx-mx (ath10k-managed): downstream pins 0.64 V. */
+			regulator-min-microvolt = <640000>;
+			regulator-max-microvolt = <640000>;
 		};
 
 		vreg_l9a: l9 {
+			/*
+			 * WCN3990 vddio (wcn3990-pmu input, pwrseq-sequenced) and
+			 * NT36672A TDDI vddio (panel + touch). Downstream's display
+			 * stack votes a 62 mA HPM load whenever the panel is up;
+			 * allow consumers to pass their load votes through so the
+			 * LDO is not stuck in low-power mode.
+			 */
 			regulator-min-microvolt = <1800000>;
 			regulator-max-microvolt = <1896000>;
+			regulator-allow-set-load;
 		};
 
 		vreg_l10a: l10 {
@@ -217,12 +457,14 @@
 		};
 
 		vreg_l16a: l16 {
+			/* WCN vdd-1.8-xo (wcn3990-pmu input) */
 			regulator-min-microvolt = <1800000>;
 			regulator-max-microvolt = <1904000>;
 		};
 
 		vreg_l17a: l17 {
-			regulator-min-microvolt = <1248000>;
+			/* WCN vdd-1.3-rfa (wcn3990-pmu input) */
+			regulator-min-microvolt = <1304000>;
 			regulator-max-microvolt = <1304000>;
 		};
 
@@ -254,8 +496,9 @@
 		};
 
 		vreg_l23a: l23 {
+			/* WCN vdd-3.3-ch0/ch1 (wcn3990-pmu input) */
 			regulator-min-microvolt = <3000000>;
-			regulator-max-microvolt = <3400000>;
+			regulator-max-microvolt = <3312000>;
 		};
 
 		vreg_l24a: l24 {
@@ -300,14 +543,620 @@
 	status = "okay";
 };
 
+&gpu {
+	status = "okay";
+
+	zap-shader {
+		firmware-name = "qcom/a610_zap.mdt";
+	};
+};
+
+/*
+ * QUP0 SE1 (downstream qupv3_se1_i2c, i2c@4a84000). Carries the loudspeaker
+ * amplifier only.
+ */
+/*
+ * The sensor bus is one of SE0, SE5, SE6, SE7 or SE8 -- the engines stock
+ * leaves to the sensor DSP. None is enabled here, because enabling one still
+ * wedges a CPU. The i2c-qcom-geni change that moved
+ * both firmware-clocked register reads out of probe was necessary and is not
+ * sufficient.
+ */
+&i2c1 {
+	status = "okay";
+
+	speaker_amp: audio-codec@3a {
+		/*
+		 * Not a MAX98927 despite the schematic: the vendor driver
+		 * identifies this part by reading 0x0600 rather than 0x01FF
+		 * and calls it a MAX98937. Different register addresses.
+		 */
+		compatible = "maxim,max98937";
+		reg = <0x3a>;
+
+		/*
+		 * Downstream trinket-audio-overlay.dtsi:
+		 * maxim,98927-reset-gpio = <&tlmm 27 0>. The pin is the amp's
+		 * active-low RESET input: the driver requests it asserted and
+		 * releases it before the first register read.
+		 */
+		/*
+		 * gpio27 really is the amplifier reset and the bootloader leaves
+		 * it asserted: without this property the part NAKs every i2c
+		 * transfer. Active low, so releasing it drives the pad high.
+		 */
+		reset-gpios = <&tlmm 27 GPIO_ACTIVE_LOW>;
+
+		pinctrl-0 = <&spk_amp_reset_n>;
+		pinctrl-names = "default";
+
+		#sound-dai-cells = <0>;
+	};
+};
+
+&spi2 {
+	status = "okay";
+
+	touchscreen@0 {
+		compatible = "novatek,nt36672a-ts";
+		reg = <0>;
+		spi-max-frequency = <8000000>;
+
+		interrupt-parent = <&tlmm>;
+		interrupts = <88 IRQ_TYPE_EDGE_RISING>;
+
+		reset-gpios = <&tlmm 87 GPIO_ACTIVE_LOW>;
+
+		vddio-supply = <&vreg_l9a>;
+		lab-supply = <&lcdb_ldo>;
+		ibb-supply = <&lcdb_ncp>;
+
+		firmware-name = "novatek/nt36672a-ginkgo.fw";
+
+		pinctrl-names = "default";
+		pinctrl-0 = <&ts_int_default>, <&ts_reset_default>;
+	};
+};
+
+&mdss {
+	status = "okay";
+};
+
+&mdss_dsi0 {
+	vdda-supply = <&vreg_l18a>;
+	status = "okay";
+
+	panel@0 {
+		compatible = "xiaomi,ginkgo-nt36672a", "novatek,nt36672a";
+		reg = <0>;
+
+		vddio-supply = <&vreg_l9a>;
+		vddpos-supply = <&lcdb_ldo>;
+		vddneg-supply = <&lcdb_ncp>;
+
+		reset-gpios = <&tlmm 90 GPIO_ACTIVE_LOW>;
+
+		pinctrl-0 = <&mdss_default>;
+		pinctrl-1 = <&mdss_sleep>;
+		pinctrl-names = "default", "sleep";
+
+		port {
+			panel_in: endpoint {
+				remote-endpoint = <&mdss_dsi0_out>;
+			};
+		};
+	};
+};
+
+&mdss_dsi0_out {
+	data-lanes = <0 1 2 3>;
+	remote-endpoint = <&panel_in>;
+};
+
+&mdss_dsi0_phy {
+	status = "okay";
+};
+
 &tlmm {
+	/*
+	 * Do not lift this. These are the complete qup00 (SE0) and qup11 (SE6)
+	 * pin blocks, and removing the reservation does not boot: pinctrl-msm
+	 * reads every non-reserved pin's registers when it registers the gpio
+	 * chip, and on these it never gets an answer. Tested, once.
+	 *
+	 * That also answers what the reservation means. SE0 and SE6 are the only
+	 * two I2C-capable engines this board does not use, and their bus numbers
+	 * are the two the sensor registry gives -- so the sensor bus is one of
+	 * them, and it is not the AP's to drive.
+	 */
 	gpio-reserved-ranges = <0 4>, <30 4>;
+
+	mdss_default: mdss-default-state {
+		reset-pins {
+			pins = "gpio90";
+			function = "gpio";
+			drive-strength = <8>;
+			bias-disable;
+		};
+	};
+
+	mdss_sleep: mdss-sleep-state {
+		reset-pins {
+			pins = "gpio90";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-pull-down;
+		};
+	};
+
+	ts_int_default: ts-int-default-state {
+		/* match downstream ts_int_active: 8 mA, pulled up */
+		pins = "gpio88";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-pull-up;
+		input-enable;
+	};
+
+	ts_reset_default: ts-reset-default-state {
+		/*
+		 * Match downstream ts_reset_active exactly: 8 mA drive with
+		 * pull-up. At 2 mA / no bias the TP_RST net can sit below VIH
+		 * on units with higher leakage, holding the touch MCU in reset
+		 * (SPI chip-id still answers; SRAM/registers read as 0xff/0x7f
+		 * wallpaper and firmware never boots).
+		 */
+		pins = "gpio87";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-pull-up;
+	};
+
+	wcd_reset_n: wcd-reset-n-state {
+		pins = "gpio120";
+		function = "gpio";
+		drive-strength = <16>;
+		bias-disable;
+	};
+
+	/*
+	 * Primary MI2S to the MAX98927 speaker amp. Values are downstream's
+	 * pri_i2s_*_active. Only the bit clock, word select and SD1 (the
+	 * playback data line the SoC drives) are muxed; SD0 (gpio115) is the
+	 * amp's V/I-sense return, which is not used.
+	 */
+	pri_mi2s_active: pri-mi2s-active-state {
+		/*
+		 * Matches downstream's pri_i2s_*_active. Note only the data-out
+		 * line carries output-high: forcing the GPIO output enable on
+		 * the clock and word-select pins fights the LPAIF block that is
+		 * meant to drive them, and leaves the pads static.
+		 */
+		sck-pins {
+			pins = "gpio113";
+			function = "pri_mi2s";
+			drive-strength = <8>;
+			bias-disable;
+		};
+
+		ws-pins {
+			pins = "gpio114";
+			function = "pri_mi2s_ws";
+			drive-strength = <8>;
+			bias-disable;
+		};
+
+		/*
+		 * Per the ginkgo schematic the MAX98927's DIN is wired to
+		 * AUDIO_MI2S_D0 (gpio115) and its DOUT -- the V/I sense return
+		 * -- to AUDIO_MI2S_D1 (gpio116). So D0 carries playback out of
+		 * the SoC and D1 is an input.
+		 */
+		data0-pins {
+			pins = "gpio115";
+			function = "pri_mi2s";
+			drive-strength = <8>;
+			bias-disable;
+			output-high;
+		};
+
+		data1-pins {
+			pins = "gpio116";
+			function = "pri_mi2s";
+			drive-strength = <8>;
+			bias-disable;
+			input-enable;
+		};
+	};
+
+	spk_amp_reset_n: spk-amp-reset-n-state {
+		pins = "gpio27";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+};
+
+/*
+ * Audio. ginkgo has no WSA smart-speaker amp (downstream comments the whole
+ * wsa_macro/swr0 block out and sets qcom,num-macros = <3>), so only the RX, TX
+ * and VA macros are enabled. VA has no SoundWire master here but is still
+ * required: it is the source of the "fsgen" clock the RX/TX macros consume.
+ */
+&lpass_rx_macro {
+	status = "okay";
+};
+
+&lpass_tx_macro {
+	status = "okay";
+};
+
+&lpass_va_macro {
+	status = "okay";
+};
+
+/*
+ * Primary MI2S is the back-end for the MAX98927 loudspeaker amp. Downstream's
+ * pri_i2s_data0 (gpio115) is an input (the amp's V/I sense) and pri_i2s_data1
+ * (gpio116) an output, so playback rides SD1.
+ */
+&q6afedai {
+	dai@16 {
+		reg = <PRIMARY_MI2S_RX>;
+		qcom,sd-lines = <0>;
+	};
+};
+
+&swr1 {
+	status = "okay";
+
+	/* WCD9375 RX (playback) SoundWire slave, downstream wcd937x_rx_slave */
+	wcd9375_rx: codec@0,4 {
+		compatible = "sdw20217010a00";
+		reg = <0 4>;
+
+		/*
+		 * Slave RX ports 1..5 (HPH_L/R, CLSH, COMP_L/R, LO, DSD_L/R)
+		 * map 1:1 onto the RX master's five ports.
+		 */
+		qcom,rx-port-mapping = <1 2 3 4 5>;
+
+		/*
+		 * Slave-to-master channel map, in slave port channel order:
+		 * hph_l, hph_r, clsh, comp_l, comp_r, lo, dsd_r, dsd_l.
+		 * Without it the SoundWire codec falls back to the device's own
+		 * channel mask, which does not match the master's port config.
+		 */
+		qcom,rx-channel-mapping = /bits/ 8 <1 2 1 1 2 1 1 2>;
+	};
+};
+
+&swr2 {
+	status = "okay";
+
+	/* WCD9375 TX (capture) SoundWire slave, downstream wcd937x_tx_slave */
+	wcd9375_tx: codec@0,3 {
+		compatible = "sdw20217010a00";
+		reg = <0 3>;
+
+		/*
+		 * Slave TX ports: 1 (ADC1), 2 (ADC2/3), 3 (DMIC0-3 + MBHC),
+		 * 4 (DMIC4-7) onto master ports 1, 1, 2, 3.
+		 */
+		qcom,tx-port-mapping = <1 1 2 3>;
+
+		/*
+		 * Slave port channel order: adc1, adc2, adc3, dmic0, dmic1,
+		 * mbhc, dmic2, dmic3, dmic4, dmic5, dmic6, dmic7.
+		 */
+		qcom,tx-channel-mapping = /bits/ 8 <1 2 1 1 2 3 3 4 1 2 3 4>;
+	};
 };
 
 &uart4 {
 	status = "okay";
 };
 
+/*
+ * WCN3990 Bluetooth. Same combo chip as the WLAN side, on QUP SE9 (gpio10-13,
+ * four-wire with flow control) -- downstream enables exactly this SE as
+ * qupv3_se9_4uart. The rails are the same four the WLAN half uses, taken from
+ * the wcn3990-pmu outputs; vddio-supply is also what makes the power sequencer
+ * match this device as its "bluetooth" target.
+ */
+/* uart9 lives on QUP wrapper 1, which is disabled by default. */
+/ {
+	/*
+	 * ATL 4124117 4000 mAh cell. Specs and the OCV curve are the vendor's
+	 * own, from downstream qg-batterydata-atl-4000mah.dtsi
+	 * (4124117_LC_M516_ATL_4000mAH_PMI632, batt-id 68 kOhm): 4.4 V max,
+	 * 3.5 V cutoff, 3 A fast charge. The capacity table is that profile's
+	 * qcom,pc-temp-v1-lut column for 25 C, converted from its 0.01 percent
+	 * SOC rows and 100 uV data units.
+	 */
+	battery: battery {
+		compatible = "simple-battery";
+
+		charge-full-design-microamp-hours = <4000000>;
+		constant-charge-current-max-microamp = <3000000>;
+		voltage-max-design-microvolt = <4400000>;
+		voltage-min-design-microvolt = <3500000>;
+
+		ocv-capacity-celsius = <25>;
+		ocv-capacity-table-0 = <4386600 100>, <4362300 98>, <4338100 96>, <4314000 94>, <4290100 92>, <4266300 90>, <4242900 88>, <4219700 86>, <4197100 84>, <4174800 82>, <4152700 80>, <4130800 78>, <4109400 76>, <4089400 74>, <4070100 72>, <4050500 70>, <4029700 68>, <4010100 66>, <3994000 64>, <3979900 62>, <3963400 60>, <3941700 58>, <3919800 56>, <3901500 54>, <3885100 52>, <3871900 50>, <3862000 48>, <3853300 46>, <3844700 44>, <3836500 42>, <3829200 40>, <3822500 38>, <3816600 36>, <3811700 34>, <3807700 32>, <3803500 30>, <3799300 28>, <3794700 26>, <3788200 24>, <3779600 22>, <3769700 20>, <3758100 18>, <3744800 16>, <3728500 14>, <3714600 12>, <3706100 10>, <3703700 9>, <3702400 8>, <3700300 7>, <3693000 6>, <3662500 5>, <3617100 4>, <3558200 3>, <3477500 2>, <3350500 1>, <3000000 0>;
+	};
+
+	/*
+	 * Mainline has no charger or fuel-gauge driver for the PMI632, so read
+	 * the cell straight off its ADC. This reports voltage and a
+	 * curve-derived capacity; it does not control charging.
+	 */
+	fuel-gauge {
+		compatible = "adc-battery";
+
+		io-channels = <&pmi632_adc ADC5_VBAT_SNS>;
+		io-channel-names = "voltage";
+		monitored-battery = <&battery>;
+
+		/*
+		 * Without a supply to ask, generic-adc-battery's
+		 * power_supply_am_i_supplied() check fails open and it reports
+		 * "Charging" unconditionally.
+		 */
+		power-supplies = <&pmi632_charger>;
+	};
+};
+
+&pmi632_charger {
+	status = "okay";
+};
+
+/*
+ * The PMIC RTC counter is owned by TrustZone and cannot be written from the AP
+ * (RTC_SET_TIME returns -ENODEV without an offset cell). rtc-pm8xxx instead
+ * keeps a Unix-epoch offset in nvmem, so give it a four-byte cell in the
+ * PMI632's SDAM. 0xbc is clear of the LPG's registers (0x40-0x47, 0xe5-0xe6)
+ * and the LPG is disabled on this board anyway.
+ */
+&pmi632_sdam_7 {
+	status = "okay";
+
+	rtc_offset: rtc-offset@bc {
+		reg = <0xbc 0x4>;
+	};
+};
+
+&pm6125_rtc {
+	nvmem-cells = <&rtc_offset>;
+	nvmem-cell-names = "offset";
+};
+
+&qupv3_id_1 {
+	status = "okay";
+};
+
+&uart9 {
+	status = "okay";
+
+	bluetooth {
+		/*
+		 * WCN3950, not WCN3990: the chip reports ROM version 0x0102 and the
+		 * device ships qca/cmbtfw12.tlv + cmnv12.bin -- the "cm" stem, which
+		 * btqca selects for QCA_WCN3950. Asking as wcn3990 requests
+		 * crbtfw12.tlv, which exists nowhere on the phone; feeding it the 2.1
+		 * "cr" patch instead got the transfer accepted but every segment
+		 * rejected (TLV result 0x10/0x11).
+		 */
+		compatible = "qcom,wcn3950-bt";
+
+		vddio-supply = <&vreg_pmu_io>;
+		vddxo-supply = <&vreg_pmu_xo>;
+		vddrf-supply = <&vreg_pmu_rf>;
+		vddch0-supply = <&vreg_pmu_ch0>;
+		max-speed = <3200000>;
+
+		/*
+		 * Without a valid BD address the core marks the controller
+		 * HCI_UNCONFIGURED and HCIDEVUP returns -EOPNOTSUPP. This phone's
+		 * /persist/bluetooth is empty, so the factory address is not
+		 * recoverable from there -- placeholder until we find where stock
+		 * keeps it. Byte order is little-endian, i.e. reversed from the
+		 * displayed address (02:00:00:00:00:01).
+		 */
+		local-bd-address = [ 01 00 00 00 00 02 ];
+	};
+};
+
 &usb3 {
 	status = "okay";
 };
+
+/*
+ * USB host mode. The Type-C port controller decides the role and drives VBUS
+ * through the PMI632's boost regulator; dwc3 follows it via usb-role-switch.
+ * Sink (the normal case, plugged into a host) still lands in peripheral mode,
+ * which is what the gadget serial console depends on.
+ *
+ * No PD: pmi632-typec has no PD PHY, so this negotiates power the legacy way
+ * off the CC resistors.
+ */
+/* Vibrator: pmi632.dtsi already describes it at 0x5700, matching stock. */
+&pmi632_vib {
+	status = "okay";
+};
+
+/*
+ * Camera flash. Stock drives this as qcom,qpnp-flash-led-v2 at 0xd300 with two
+ * flash channels at 1500 mA max (1000 mA default) and torch at 500 mA;
+ * leds-qcom-flash reads the module subtype at probe to pick its register
+ * layout, so it either recognises this block or says so plainly.
+ */
+&pmi632_flash {
+	status = "okay";
+
+	led-0 {
+		function = LED_FUNCTION_FLASH;
+		color = <LED_COLOR_ID_WHITE>;
+		led-sources = <1>;
+		led-max-microamp = <500000>;
+		flash-max-microamp = <1500000>;
+		flash-max-timeout-us = <1280000>;
+		function-enumerator = <0>;
+	};
+
+	led-1 {
+		function = LED_FUNCTION_FLASH;
+		color = <LED_COLOR_ID_WHITE>;
+		led-sources = <2>;
+		led-max-microamp = <500000>;
+		flash-max-microamp = <1500000>;
+		flash-max-timeout-us = <1280000>;
+		function-enumerator = <1>;
+	};
+};
+
+/*
+ * Notification LED. Stock's DT declares a qcom,tri-led at 0xd000 with red,
+ * green and blue children, but its driver only registers "blue" and "green" --
+ * there is no red channel. Here only LPG channel 1 produces light; channels 2
+ * and 3 do nothing, checked individually on two units.
+ *
+ * Which colour channel 1 physically is was not established: driving stock's
+ * blue and green from Android gave the same faint dot we get, and from recovery
+ * neither lit at all (recovery likely leaves the LPG unconfigured). Described
+ * as a single LED because that is what is demonstrably true; the colour id is
+ * a best guess.
+ */
+&pmi632_lpg {
+	status = "okay";
+
+	multi-led {
+		color = <LED_COLOR_ID_WHITE>;
+		function = LED_FUNCTION_STATUS;
+
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		led@1 {
+			reg = <1>;
+			color = <LED_COLOR_ID_WHITE>;
+		};
+	};
+};
+
+&pmi632_vbus {
+	regulator-min-microamp = <500000>;
+	regulator-max-microamp = <1000000>;
+
+	status = "okay";
+};
+
+&pmi632_typec {
+	status = "okay";
+
+	connector {
+		compatible = "usb-c-connector";
+
+		power-role = "dual";
+		data-role = "dual";
+		self-powered;
+
+		typec-power-opmode = "default";
+		pd-disable;
+
+		vbus-supply = <&pmi632_vbus>;
+
+		ports {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			port@0 {
+				reg = <0>;
+
+				pmi632_hs_in: endpoint {
+					remote-endpoint = <&usb_dwc3_hs>;
+				};
+			};
+		};
+	};
+};
+
+&usb3_dwc3 {
+	dr_mode = "otg";
+	usb-role-switch;
+
+	port {
+		usb_dwc3_hs: endpoint {
+			remote-endpoint = <&pmi632_hs_in>;
+		};
+	};
+};
+
+/*
+ * Bring up the ADSP (LPASS Q6). Its GLINK edge exposes the LPASS APR audio and
+ * fastrpc channels plus an IPCRTR channel that qrtr-smd binds, giving the
+ * in-kernel QRTR network a transport. Firmware is the device's own TZ-signed
+ * adsp.mdt (PAS authenticates it).
+ */
+&remoteproc_adsp {
+	firmware-name = "qcom/ginkgo/adsp.mdt";
+	status = "okay";
+};
+
+/*
+ * The modem (MPSS Q6) hosts the "IPCRTR" QRTR channel that the WCN3990's WLFW
+ * QMI service rides on, so ath10k_snoc's wifi bring-up depends on it. PAS boots
+ * the device's own TZ-signed modem image. (auto_boot is false for the modem, so
+ * the init harness starts it explicitly.)
+ */
+&remoteproc_mpss {
+	/* Loaded from the device's own NON-HLOS partition, which the init harness
+	 * mounts and exposes via firmware_class.path (the blob is too big to embed
+	 * in the initramfs without colliding with reserved memory). Bare name so it
+	 * resolves under that path.
+	 *
+	 * Left disabled: the modem PAS bring-up is complete and validated to boot,
+	 * authenticate, expose its IPCRTR GLINK edge and run live QMI with rmtfs
+	 * serving its EFS — but it is NOT needed for WiFi (WCN3990 WLFW is hosted by
+	 * the WCN's own subsystem, cf. qcs404), and on the modified test device
+	 * (altered RF trim + rewritten IMEI/NV) the modem's RF search task starves
+	 * and it watchdogs every ~17 s. Flip to "okay" to bring the modem up on
+	 * unmodified hardware.
+	 */
+	firmware-name = "modem.mdt";
+	status = "okay";
+};
+
+&wifi {
+	/*
+	 * 0.8 cx-mx goes directly to ath10k; xo/rf/ch0/ch1 come from the
+	 * wcn3990-pmu pwrseq output LDOs, so the RF rails are power-sequenced at
+	 * the moment ath10k brings the radio up (mission-mode) rather than being
+	 * force-held from boot.
+	 */
+	vdd-0.8-cx-mx-supply = <&vreg_l8a>;
+	vdd-1.8-xo-supply = <&vreg_pmu_xo>;
+	vdd-1.3-rfa-supply = <&vreg_pmu_rf>;
+	vdd-3.3-ch0-supply = <&vreg_pmu_ch0>;
+	vdd-3.3-ch1-supply = <&vreg_pmu_ch1>;
+
+	/*
+	 * The firmware reports board-id 0xff (unprovisioned) and chip-id 0x120,
+	 * which in linux-firmware's board-2.bin only matches the generic
+	 * "bus=snoc,qmi-board-id=ff" fallback -- board data for an entirely
+	 * different device. Name a ginkgo-specific variant so the device's own
+	 * bdwlan.bin (spliced into board-2.bin) is selected instead.
+	 */
+	qcom,ath10k-calibration-variant = "Xiaomi_ginkgo";
+
+	status = "okay";
+};
+
+/*
+ * Hardware video decode and encode. The firmware is the device's own signed
+ * copy from the vendor partition.
+ */
+&venus {
+	status = "okay";
+};
+

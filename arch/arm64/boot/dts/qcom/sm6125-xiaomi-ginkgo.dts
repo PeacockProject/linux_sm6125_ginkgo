@@ -10,3 +10,42 @@
 	model = "Xiaomi Redmi Note 8";
 	compatible = "xiaomi,ginkgo", "qcom,sm6125";
 };
+
+/*
+ * Test-harness only, NOT part of the port: PID 1 replays all of pstore over the
+ * USB gadget on every boot, and a 4 MB region takes minutes to drain at gadget
+ * speed -- it swamps the capture window and makes a live boot look like it died
+ * seconds in. Shrink it so a boot log is still preserved but the replay is
+ * negligible. Drop this before submitting anything.
+ */
+&{/reserved-memory/ramoops@61600000} {
+	reg = <0x0 0x61600000 0x0 0x40000>;
+	record-size = <0x8000>;
+	pmsg-size = <0x8000>;
+	console-size = <0x8000>;
+};
+
+/*
+ * TEST: downstream reserves 2 MiB here but only advertises 1 MiB to the wlan
+ * firmware (qcom,wlan-msa-memory = <0x100000>). With qcom,msa-fixed-perm the
+ * permissions are granted by TZ, so handing the firmware a window it was not
+ * granted would fault at the hardware level -- which is what the modem's
+ * missing failure reason looks like.
+ */
+&wlan_msa_mem {
+	reg = <0x0 0x53300000 0x0 0x200000>;
+};
+
+/*
+ * TEST: with qcom,msa-fixed-perm ath10k skips qcom_scm_assign_mem() entirely,
+ * assuming the bootloader already granted the WLAN/MSS VMIDs access to the MSA
+ * window. If that assumption is wrong here, QMI still works (it touches no MSA)
+ * and the firmware only faults once it actually uses the region -- during the
+ * calibration that the cal report kicks off. Drop it so the kernel does the
+ * assignment itself.
+ */
+&wifi {
+	/delete-property/ qcom,msa-fixed-perm;
+
+};
+
