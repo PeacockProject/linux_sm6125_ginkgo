@@ -64,6 +64,7 @@ static void gab_ext_power_changed(struct power_supply *psy)
 
 static const enum power_supply_property gab_props[] = {
 	POWER_SUPPLY_PROP_STATUS,
+	POWER_SUPPLY_PROP_CAPACITY,
 };
 
 /*
@@ -92,7 +93,23 @@ static int gab_read_channel(struct gab *adc_bat, enum gab_chan_type channel,
 	ret = iio_read_channel_processed(adc_bat->channel[channel], result);
 	if (ret < 0)
 		dev_err(&adc_bat->psy->dev, "read channel error: %d\n", ret);
-	else
+	else if (*result < 1000000)
+		/*
+		 * LOCAL WORKAROUND, not upstream material.
+		 *
+		 * This driver assumes iio_read_channel_processed() hands back
+		 * millivolts, per IIO convention, and scales to the microvolts
+		 * power_supply wants. qcom-spmi-adc5 already returns
+		 * microvolts, so the multiply overflows int: a 3.9 V cell
+		 * reads 3902853, times 1000 is 3.9e9, which wraps to about
+		 * -394256296.
+		 *
+		 * Only scale when the value is small enough to plausibly be
+		 * millivolts. A real fix belongs upstream -- either adc5 is
+		 * violating the convention or consumers need to ask for the
+		 * channel's units -- and would affect every adc5 consumer, so
+		 * it is not something to paper over there from here.
+		 */
 		*result *= 1000;
 
 	return ret;
@@ -107,6 +124,31 @@ static int gab_get_property(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_STATUS:
 		val->intval = adc_bat->status;
 		return 0;
+	case POWER_SUPPLY_PROP_CAPACITY: {
+		const struct power_supply_battery_ocv_table *table;
+		int uv, table_len, ret;
+
+		/*
+		 * Estimate charge from the resting voltage against the
+		 * monitored-battery OCV curve. This is open-circuit voltage
+		 * only -- there is no current channel to compensate for IR
+		 * drop -- so it reads low under load and high while charging.
+		 */
+		if (!psy->battery_info)
+			return -ENODATA;
+
+		table = power_supply_find_ocv2cap_table(psy->battery_info,
+							20, &table_len);
+		if (!table)
+			return -ENODATA;
+
+		ret = gab_read_channel(adc_bat, GAB_VOLTAGE, &uv);
+		if (ret < 0)
+			return ret;
+
+		val->intval = power_supply_ocv2cap_simple(table, table_len, uv);
+		return 0;
+	}
 	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
 		return gab_read_channel(adc_bat, GAB_VOLTAGE, &val->intval);
 	case POWER_SUPPLY_PROP_CURRENT_NOW:
