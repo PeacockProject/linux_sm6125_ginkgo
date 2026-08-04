@@ -33,11 +33,6 @@
 /* Rates */
 /*********/
 
-static bool ath10k_sta_bss_peer_first = true;
-module_param_named(sta_bss_peer_first, ath10k_sta_bss_peer_first, bool, 0644);
-MODULE_PARM_DESC(sta_bss_peer_first,
-		 "Create the BSS peer before VDEV_START for station vdevs, as the vendor driver does");
-
 static struct ieee80211_rate ath10k_rates[] = {
 	{ .bitrate = 10,
 	  .hw_value = ATH10K_HW_RATE_CCK_LP_1M },
@@ -754,8 +749,8 @@ static int ath10k_peer_create(struct ath10k *ar,
 		return -ENOBUFS;
 
 	/*
-	 * With sta_bss_peer_first the BSS peer already exists by the time
-	 * mac80211 asks for it again from sta_state(). Creating it twice makes
+	 * The BSS peer already exists by the time mac80211 asks for it again
+	 * from sta_state(). Creating it twice makes
 	 * the firmware assert ("Asserted in
 	 * wlan_peer.c:wlan_trace_exist_peer_info") and take the modem down, so
 	 * adopt the existing one instead.
@@ -1545,10 +1540,9 @@ static int ath10k_vdev_start_restart(struct ath10k_vif *arvif,
 	 * context still has a NULL peer pointer, and it ignores a self-peer
 	 * create on a station vdev. The vendor driver creates the BSS peer
 	 * (the AP's MAC) *before* starting the vdev; ath10k starts first and
-	 * creates that peer later from sta_state. Do it in the vendor order.
+	 * creates that peer later from sta_state. Do it in the same order.
 	 */
-	if (ath10k_sta_bss_peer_first &&
-	    arvif->vdev_type == WMI_VDEV_TYPE_STA) {
+	if (arvif->vdev_type == WMI_VDEV_TYPE_STA) {
 		const u8 *bssid = arvif->vif->bss_conf.bssid;
 
 		if (bssid && !is_zero_ether_addr(bssid) &&
@@ -5819,14 +5813,6 @@ static int ath10k_add_interface(struct ieee80211_hw *hw,
 		}
 	}
 
-	/*
-	 * ath10k only ever creates the vdev's own "self peer" for AP and IBSS.
-	 * The vendor driver creates one for station vdevs too, immediately
-	 * after vdev create, and firmware of this vintage can refuse
-	 * VDEV_START (status 0xffffffff, on every channel and band) until it
-	 * exists. Opt-in while we establish whether that is what ginkgo's
-	 * modem-loaded firmware wants.
-	 */
 	if (arvif->vdev_type == WMI_VDEV_TYPE_AP ||
 	    arvif->vdev_type == WMI_VDEV_TYPE_IBSS) {
 		ret = ath10k_peer_create(ar, vif, NULL, arvif->vdev_id,
