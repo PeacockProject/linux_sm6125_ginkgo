@@ -154,6 +154,14 @@ static void pm8xxx_work_handler(struct work_struct *work)
 		vib->active = true;
 		vib->level = VIB_MIN_LEVEL_mV(vib);
 		vib->level += mult_frac(VIB_MAX_LEVELS(vib), vib->speed, MAX_FF_SPEED);
+		/*
+		 * VIB_MAX_LEVELS counts one step beyond the usable range, so a
+		 * full-scale request lands VIB_PER_STEP_mV above the maximum --
+		 * 3552 mV against a 3544 mV ceiling on pmi632. The LDO still
+		 * reports VREG_READY for that out-of-range setting but does not
+		 * drive the motor, so clamp it.
+		 */
+		vib->level = min(vib->level, VIB_MAX_LEVEL_mV(vib));
 	} else {
 		vib->active = false;
 		vib->level = VIB_MIN_LEVEL_mV(vib);
