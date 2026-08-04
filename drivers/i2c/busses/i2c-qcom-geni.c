@@ -12,6 +12,7 @@
 #include <linux/io.h>
 #include <linux/module.h>
 #include <linux/of.h>
+#include <linux/pinctrl/consumer.h>
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
 #include <linux/soc/qcom/geni-se.h>
@@ -108,6 +109,10 @@ struct geni_i2c_dev {
 	int cur_rd;
 	spinlock_t lock;
 	struct clk *core_clk;
+	/* protocol check + firmware load are deferred to first resume */
+	bool se_init_done;
+	/* match data, kept for the initialisation deferred to first resume */
+	const struct geni_i2c_desc *desc;
 	u32 clk_freq_out;
 	const struct geni_i2c_clk_fld *clk_fld;
 	void *dma_buf;
@@ -990,10 +995,116 @@ err_tx:
 	return ret;
 }
 
+/*
+ * Everything that needs the serial engine's firmware to be running: the
+ * protocol check, loading that firmware if the bootloader did not, and the
+ * FIFO-versus-GPI decision. Called from the first runtime resume, with
+ * resources already on.
+ */
+static int geni_i2c_init_se(struct geni_i2c_dev *gi2c)
+{
+	struct device *dev = gi2c->se.dev;
+	const struct geni_i2c_desc *desc = gi2c->desc;
+	unsigned int tx_depth;
+	bool fifo_disable;
+	int proto, ret;
+
+	/*
+	 * Where the platform programs its own serial engines, program first and
+	 * ask afterwards.
+	 *
+	 * Every geni driver reads GENI_FW_REVISION_RO to decide whether firmware
+	 * is needed, and treats an all-ones result as "blank". That assumes the
+	 * read completes. On an engine the bootloader never programmed it does
+	 * not: the access does not return, and it takes the config bus with it,
+	 * so there is no rcu stall, no console output and no way to say what
+	 * happened -- the machine simply stops. Bisecting the probe from
+	 * userspace put it on exactly this read, with the pinmux, the clocks and
+	 * the interconnect vote all applied and harmless.
+	 *
+	 * A wrapper carrying "firmware-name" is telling us the bootloader did
+	 * not do this and Linux must, so there is nothing to learn from asking
+	 * first. Load, then read back to confirm what we programmed. Engines the
+	 * bootloader did set up answer either way, and reloading matching
+	 * firmware on them is harmless.
+	 */
+	if (dev->parent && device_property_present(dev->parent, "firmware-name")) {
+		ret = geni_load_se_firmware(&gi2c->se, GENI_SE_I2C);
+		if (ret) {
+			dev_err(dev, "i2c firmware load failed: %d\n", ret);
+			return ret;
+		}
+
+		/*
+		 * The loader ends with geni_se_resources_off(), which selects
+		 * the sleep pinctrl state. Clock refcounts survive that, but
+		 * the pin state is not refcounted, so the caller's resources
+		 * are left with the pins unmuxed and the first transfer after
+		 * a firmware load runs on pins that are not I2C.
+		 */
+		pinctrl_pm_select_default_state(dev);
+
+		proto = geni_se_read_proto(&gi2c->se);
+		if (proto != GENI_SE_I2C) {
+			dev_err(dev, "proto is %d after loading i2c firmware\n",
+				proto);
+			return -ENXIO;
+		}
+	} else {
+		proto = geni_se_read_proto(&gi2c->se);
+		if (proto == GENI_SE_INVALID_PROTO) {
+			ret = geni_load_se_firmware(&gi2c->se, GENI_SE_I2C);
+			if (ret) {
+				dev_err(dev, "i2c firmware load failed: %d\n", ret);
+				return ret;
+			}
+			pinctrl_pm_select_default_state(dev);
+		} else if (proto != GENI_SE_I2C) {
+			dev_err(dev, "Invalid proto %d\n", proto);
+			return -ENXIO;
+		}
+	}
+
+	if (desc && desc->no_dma_support)
+		fifo_disable = false;
+	else
+		fifo_disable = readl_relaxed(gi2c->se.base + GENI_IF_DISABLE_RO) &
+			       FIFO_IF_DISABLE;
+
+	if (fifo_disable) {
+		gi2c->gpi_mode = true;
+		ret = setup_gpi_dma(gi2c);
+		if (ret)
+			return ret;
+
+		dev_dbg(dev, "Using GPI DMA mode for I2C\n");
+		return 0;
+	}
+
+	gi2c->gpi_mode = false;
+	tx_depth = geni_se_get_tx_fifo_depth(&gi2c->se);
+
+	/* I2C Master Hub Serial Elements doesn't have the HW_PARAM_0 register */
+	if (!tx_depth && desc)
+		tx_depth = desc->tx_fifo_depth;
+
+	if (!tx_depth) {
+		dev_err(dev, "Invalid TX FIFO depth\n");
+		return -EINVAL;
+	}
+
+	gi2c->tx_wm = tx_depth - 1;
+	geni_se_init(&gi2c->se, gi2c->tx_wm, tx_depth);
+	geni_se_config_packing(&gi2c->se, BITS_PER_BYTE,
+			       PACKING_BYTES_PW, true, true, true);
+
+	dev_dbg(dev, "i2c fifo/se-dma mode. fifo depth:%d\n", tx_depth);
+	return 0;
+}
+
 static int geni_i2c_probe(struct platform_device *pdev)
 {
 	struct geni_i2c_dev *gi2c;
-	u32 proto, tx_depth, fifo_disable;
 	int ret;
 	struct device *dev = &pdev->dev;
 	const struct geni_i2c_desc *desc = NULL;
@@ -1009,6 +1120,7 @@ static int geni_i2c_probe(struct platform_device *pdev)
 		return PTR_ERR(gi2c->se.base);
 
 	desc = device_get_match_data(&pdev->dev);
+	gi2c->desc = desc;
 
 	if (desc && desc->has_core_clk) {
 		gi2c->core_clk = devm_clk_get(dev, "core");
@@ -1082,54 +1194,40 @@ static int geni_i2c_probe(struct platform_device *pdev)
 		dev_err_probe(dev, ret, "Error turning on resources\n");
 		goto err_clk;
 	}
-	proto = geni_se_read_proto(&gi2c->se);
-	if (proto == GENI_SE_INVALID_PROTO) {
-		ret = geni_load_se_firmware(&gi2c->se, GENI_SE_I2C);
-		if (ret) {
-			dev_err_probe(dev, ret, "i2c firmware load failed ret: %d\n", ret);
-			goto err_resources;
-		}
-	} else if (proto != GENI_SE_I2C) {
-		ret = dev_err_probe(dev, -ENXIO, "Invalid proto %d\n", proto);
-		goto err_resources;
-	}
 
-	if (desc && desc->no_dma_support) {
-		fifo_disable = false;
+	/*
+	 * Do NOT touch the serial engine here.
+	 *
+	 * A GENI SE has no protocol until firmware is programmed into it, and a
+	 * bootloader programs only the SEs it uses itself. On an SE it skipped,
+	 * reading GENI_FW_REVISION_RO does not complete -- the CPU parks in the
+	 * read and the machine dies with an rcu stall and no diagnostic. Merely
+	 * marking such a bus status="okay" in DT is enough to kill the boot.
+	 *
+	 * So defer the protocol check (and the firmware load it gates) to the
+	 * first runtime resume, which only happens once something actually
+	 * transfers. An unused bus then costs nothing and stays harmless. This
+	 * matches every other geni driver: spi-geni-qcom reads the proto in
+	 * prepare_transfer_hardware() after pm_runtime_get_sync(), and
+	 * qcom_geni_serial reads it in port_setup() on open.
+	 */
+	gi2c->se_init_done = false;
+
+	/*
+	 * The FIFO-versus-GPI decision has to wait too.
+	 *
+	 * GENI_IF_DISABLE_RO is firmware-clocked exactly like
+	 * GENI_FW_REVISION_RO, so reading it here reintroduces the hang the
+	 * deferral above exists to avoid -- an SE the bootloader skipped parks
+	 * the CPU in this read. Deferring only the protocol check is not
+	 * enough; both live in geni_i2c_init_se(), called from the first
+	 * runtime resume once firmware is loaded.
+	 *
+	 * A part with no HW_PARAM_0 must state its depth in the match data,
+	 * since that is the one thing we cannot read later either.
+	 */
+	if (desc && desc->no_dma_support)
 		gi2c->no_dma = true;
-	} else {
-		fifo_disable = readl_relaxed(gi2c->se.base + GENI_IF_DISABLE_RO) & FIFO_IF_DISABLE;
-	}
-
-	if (fifo_disable) {
-		/* FIFO is disabled, so we can only use GPI DMA */
-		gi2c->gpi_mode = true;
-		ret = setup_gpi_dma(gi2c);
-		if (ret)
-			goto err_resources;
-
-		dev_dbg(dev, "Using GPI DMA mode for I2C\n");
-	} else {
-		gi2c->gpi_mode = false;
-		tx_depth = geni_se_get_tx_fifo_depth(&gi2c->se);
-
-		/* I2C Master Hub Serial Elements doesn't have the HW_PARAM_0 register */
-		if (!tx_depth && desc)
-			tx_depth = desc->tx_fifo_depth;
-
-		if (!tx_depth) {
-			ret = dev_err_probe(dev, -EINVAL,
-					    "Invalid TX FIFO depth\n");
-			goto err_resources;
-		}
-
-		gi2c->tx_wm = tx_depth - 1;
-		geni_se_init(&gi2c->se, gi2c->tx_wm, tx_depth);
-		geni_se_config_packing(&gi2c->se, BITS_PER_BYTE,
-				       PACKING_BYTES_PW, true, true, true);
-
-		dev_dbg(dev, "i2c fifo/se-dma mode. fifo depth:%d\n", tx_depth);
-	}
 
 	clk_disable_unprepare(gi2c->core_clk);
 	ret = geni_se_resources_off(&gi2c->se);
@@ -1154,12 +1252,9 @@ static int geni_i2c_probe(struct platform_device *pdev)
 		goto err_dma;
 	}
 
-	dev_dbg(dev, "Geni-I2C adaptor successfully added\n");
 
 	return ret;
 
-err_resources:
-	geni_se_resources_off(&gi2c->se);
 err_clk:
 	clk_disable_unprepare(gi2c->core_clk);
 
@@ -1221,6 +1316,13 @@ static int __maybe_unused geni_i2c_runtime_resume(struct device *dev)
 	ret = geni_se_resources_on(&gi2c->se);
 	if (ret)
 		goto out_clk_disable;
+
+	if (!gi2c->se_init_done) {
+		ret = geni_i2c_init_se(gi2c);
+		if (ret)
+			goto out_clk_disable;
+		gi2c->se_init_done = true;
+	}
 
 	enable_irq(gi2c->irq);
 
