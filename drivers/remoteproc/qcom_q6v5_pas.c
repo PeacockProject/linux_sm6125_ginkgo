@@ -1288,10 +1288,9 @@ static const struct qcom_pas_data sc8180x_mpss_resource = {
 };
 
 /*
- * ginkgo diag: same as sc8180x_mpss but with minidump_id=3 so a modem crash
- * produces the small structured Qualcomm MINIDUMP (SFR + F3 log + crashing-task
- * regs/stack) as a devcoredump, instead of the 126 MB full dump. Lets us read
- * what the modem was actually doing at the ~18 s hard-hang.
+ * Same as the sc8180x MPSS, but this modem populates minidump subsystem 3, so
+ * a crash can produce Qualcomm's structured minidump -- the SFR, the F3 log and
+ * the crashing task's registers and stack -- rather than a full firmware dump.
  */
 static const struct qcom_pas_data sm6125_mpss_resource = {
 	.crash_reason_smem = 421,

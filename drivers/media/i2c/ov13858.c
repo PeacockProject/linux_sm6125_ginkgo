@@ -1684,6 +1684,11 @@ error:
 	return ret;
 }
 
+static void ov13858_disable_clk(void *data)
+{
+	clk_disable_unprepare(data);
+}
+
 static void ov13858_free_controls(struct ov13858 *ov13858)
 {
 	v4l2_ctrl_handler_free(ov13858->sd.ctrl_handler);

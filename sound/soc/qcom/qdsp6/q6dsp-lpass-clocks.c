@@ -147,20 +147,9 @@ int q6dsp_clock_dev_probe(struct platform_device *pdev)
 	q6dsp_clks = desc->clks;
 
 	/*
-	 * Before registering anything, not after.
-	 *
-	 * devm_clk_hw_register() below can call our own .prepare while it is
-	 * still running: registering a clock lets previously orphaned clocks
-	 * find their parent, and clk_core_reparent_orphans_nolock() prepares
-	 * the new parent of an orphan that was already prepared. clk_q6dsp_
-	 * prepare() looks the container up with dev_get_drvdata(), so with the
-	 * assignment left until the end of probe it gets NULL and dereferences
-	 * it.
-	 *
-	 * It only bites on a restart -- on first boot there are no prepared
-	 * orphans to reparent -- which is why the ADSP coming back after a
-	 * protection-domain restart oopses in clk_q6dsp_prepare() with a fault
-	 * address of exactly offsetof(struct q6dsp_cc, desc).
+	 * Set drvdata before registering any clock: devm_clk_hw_register() can
+	 * call clk_q6dsp_prepare(), which looks the container up with
+	 * dev_get_drvdata().
 	 */
 	dev_set_drvdata(dev, cc);
 

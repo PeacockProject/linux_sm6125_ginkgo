@@ -950,12 +950,9 @@ static int s5kgm1_enable_streams(struct v4l2_subdev *sd,
 	struct s5kgm1 *sensor = to_s5kgm1(sd);
 	int ret;
 
-	dev_err(sensor->dev, "S5KGM1DBG enable_streams pad=%u mask=0x%llx\n",
-		pad, streams_mask);
 
 	ret = pm_runtime_resume_and_get(sensor->dev);
 	if (ret < 0) {
-		dev_err(sensor->dev, "S5KGM1DBG pm_runtime failed %d\n", ret);
 		return ret;
 	}
 
@@ -969,7 +966,6 @@ static int s5kgm1_enable_streams(struct v4l2_subdev *sd,
 	ret = cci_write(sensor->regmap, S5KGM1_REG_SOFTWARE_RESET,
 			S5KGM1_SOFTWARE_RESET, NULL);
 	if (ret) {
-		dev_err(sensor->dev, "S5KGM1DBG soft reset failed %d\n", ret);
 		goto err;
 	}
 	fsleep(10000);
@@ -977,32 +973,26 @@ static int s5kgm1_enable_streams(struct v4l2_subdev *sd,
 	ret = cci_multi_reg_write(sensor->regmap, s5kgm1_init,
 				  ARRAY_SIZE(s5kgm1_init), NULL);
 	if (ret) {
-		dev_err(sensor->dev, "S5KGM1DBG init write failed %d\n", ret);
 		goto err;
 	}
 
 	ret = cci_multi_reg_write(sensor->regmap, s5kgm1_mode_4000x3000,
 				  ARRAY_SIZE(s5kgm1_mode_4000x3000), NULL);
 	if (ret) {
-		dev_err(sensor->dev, "S5KGM1DBG mode write failed %d\n", ret);
 		goto err;
 	}
 
 	ret = __v4l2_ctrl_handler_setup(&sensor->ctrls);
 	if (ret) {
-		dev_err(sensor->dev, "S5KGM1DBG ctrl setup failed %d\n", ret);
 		goto err;
 	}
 
 	ret = cci_write(sensor->regmap, S5KGM1_REG_MODE_SELECT,
 			S5KGM1_MODE_STREAMING, NULL);
 	if (ret) {
-		dev_err(sensor->dev, "S5KGM1DBG stream-on write failed %d\n",
-			ret);
 		goto err;
 	}
 
-	dev_err(sensor->dev, "S5KGM1DBG streaming\n");
 	return 0;
 
 err:

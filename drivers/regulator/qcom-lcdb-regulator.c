@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2016-2019, The Linux Foundation. All rights reserved.
- * Copyright (c) 2025, mainline port for the QPNP LCDB block.
+ * Copyright (c) 2026, Yunus Emre YOLDAŞ <admin@peacockos.org>
  *
  * Driver for the "LCD Bias" (LCDB) regulator block found in Qualcomm PMICs
  * such as PMI632 and PM8150L. The block integrates a boost converter feeding

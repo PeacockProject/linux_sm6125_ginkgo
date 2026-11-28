@@ -2126,8 +2126,7 @@
 			 * vfe48 / ispif-v3.0, i.e. VFE 4.8 with an ISPIF. The
 			 * register map is sdm630's relocated (CAMSS base
 			 * 0x5c00000 vs 0xca00000); the csiphy clk_mux offsets
-			 * +0x120/124/128 are byte-identical. See MAINLINING.md
-			 * entry 98.
+			 * +0x120/124/128 are byte-identical.
 			 */
 			reg = <0x05c00020 0x10>,
 			      <0x05c30000 0x400>,

@@ -803,7 +803,7 @@
 	 * That also answers what the reservation means. SE0 and SE6 are the only
 	 * two I2C-capable engines this board does not use, and their bus numbers
 	 * are the two the sensor registry gives -- so the sensor bus is one of
-	 * them, and it is not the AP's to drive. See MAINLINING.md entry 129.
+	 * them, and it is not the AP's to drive.
 	 */
 	gpio-reserved-ranges = <0 4>, <30 4>;
 
@@ -1594,7 +1594,7 @@
 
 /*
  * Hardware video decode and encode. The firmware is the device's own signed
- * copy from the vendor partition -- see link_venus_firmware() in the harness.
+ * copy from the vendor partition.
  */
 &venus {
 	status = "okay";

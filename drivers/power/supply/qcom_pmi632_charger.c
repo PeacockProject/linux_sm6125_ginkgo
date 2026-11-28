@@ -108,8 +108,8 @@ static int pmi632_write(struct pmi632_charger *chg, u16 offset, unsigned int val
  * SDP-class -- around 500 mA, or 2.5 W. That is less than this phone draws with
  * the modem up and wifi associated, so it discharges while reporting
  * "Charging", and eventually resets. A low-battery reset is indistinguishable
- * from a driver hang over the gadget serial, which cost real debugging time
- * (MAINLINING.md entry 106).
+ * from a driver hang over the gadget serial, which costs real debugging
+ * time.
  *
  * Deliberately narrow: input current limit only. Fast-charge current, float
  * voltage and the JEITA thresholds are left exactly as the bootloader set them

@@ -258,12 +258,9 @@ static int gc2375h_enable_streams(struct v4l2_subdev *sd,
 	struct gc2375h *sensor = to_gc2375h(sd);
 	int ret;
 
-	dev_err(sensor->dev, "GC2375HDBG enable_streams pad=%u mask=0x%llx\n",
-		pad, streams_mask);
 
 	ret = pm_runtime_resume_and_get(sensor->dev);
 	if (ret < 0) {
-		dev_err(sensor->dev, "GC2375HDBG pm_runtime failed %d\n", ret);
 		return ret;
 	}
 
@@ -271,13 +268,11 @@ static int gc2375h_enable_streams(struct v4l2_subdev *sd,
 	ret = cci_multi_reg_write(sensor->regmap, gc2375h_init,
 				  ARRAY_SIZE(gc2375h_init), NULL);
 	if (ret) {
-		dev_err(sensor->dev, "GC2375HDBG init write failed %d\n", ret);
 		goto err;
 	}
 
 	ret = __v4l2_ctrl_handler_setup(&sensor->ctrls);
 	if (ret) {
-		dev_err(sensor->dev, "GC2375HDBG ctrl setup failed %d\n", ret);
 		goto err;
 	}
 
@@ -286,12 +281,9 @@ static int gc2375h_enable_streams(struct v4l2_subdev *sd,
 		  GC2375H_MODE_STREAMING, &ret);
 	ret = cci_write(sensor->regmap, GC2375H_REG_PAGE, GC2375H_PAGE_0, &ret);
 	if (ret) {
-		dev_err(sensor->dev, "GC2375HDBG stream-on write failed %d\n",
-			ret);
 		goto err;
 	}
 
-	dev_err(sensor->dev, "GC2375HDBG streaming\n");
 	return 0;
 
 err:
@@ -389,30 +381,14 @@ static const struct v4l2_subdev_internal_ops gc2375h_internal_ops = {
 	.init_state = gc2375h_init_state,
 };
 
-static int gc2375h_skip_id_check;
-module_param_named(skip_id_check, gc2375h_skip_id_check, int, 0644);
-
 static int gc2375h_identify(struct gc2375h *sensor)
 {
 	u64 id = 0;
 	int ret = 0;
 
 	cci_read(sensor->regmap, GC2375H_REG_CHIP_ID, &id, &ret);
-	if (ret) {
-		/*
-		 * LOCAL DEBUG: binding anyway keeps MCLK3 running, which is
-		 * the only way to find out whether this part is on the bus at
-		 * all -- it cannot answer without its clock, and nothing
-		 * drives that clock until a driver binds.
-		 */
-		if (gc2375h_skip_id_check) {
-			dev_err(sensor->dev,
-				"LOCAL DEBUG: id read failed (%d), holding the clock up\n",
-				ret);
-			return 0;
-		}
+	if (ret)
 		return dev_err_probe(sensor->dev, ret, "cannot read chip id\n");
-	}
 
 	if (id != GC2375H_CHIP_ID)
 		return dev_err_probe(sensor->dev, -ENODEV,

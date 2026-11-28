@@ -351,12 +351,9 @@ static int gc02m1_enable_streams(struct v4l2_subdev *sd,
 	struct gc02m1 *sensor = to_gc02m1(sd);
 	int ret;
 
-	dev_err(sensor->dev, "GC02M1DBG enable_streams pad=%u mask=0x%llx\n",
-		pad, streams_mask);
 
 	ret = pm_runtime_resume_and_get(sensor->dev);
 	if (ret < 0) {
-		dev_err(sensor->dev, "GC02M1DBG pm_runtime failed %d\n", ret);
 		return ret;
 	}
 
@@ -364,13 +361,11 @@ static int gc02m1_enable_streams(struct v4l2_subdev *sd,
 	ret = cci_multi_reg_write(sensor->regmap, gc02m1_init,
 				  ARRAY_SIZE(gc02m1_init), NULL);
 	if (ret) {
-		dev_err(sensor->dev, "GC02M1DBG init write failed %d\n", ret);
 		goto err;
 	}
 
 	ret = __v4l2_ctrl_handler_setup(&sensor->ctrls);
 	if (ret) {
-		dev_err(sensor->dev, "GC02M1DBG ctrl setup failed %d\n", ret);
 		goto err;
 	}
 
@@ -378,12 +373,9 @@ static int gc02m1_enable_streams(struct v4l2_subdev *sd,
 	ret = cci_write(sensor->regmap, GC02M1_REG_MODE_SELECT,
 			GC02M1_MODE_STREAMING, NULL);
 	if (ret) {
-		dev_err(sensor->dev, "GC02M1DBG stream-on write failed %d\n",
-			ret);
 		goto err;
 	}
 
-	dev_err(sensor->dev, "GC02M1DBG streaming\n");
 	return 0;
 
 err:

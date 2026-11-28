@@ -1,13 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2019, The Linux Foundation. All rights reserved.
- *
- * Video clock controller for SM6125 (trinket).
- *
- * The register offsets, PLL configuration and frequency tables are Qualcomm's,
- * taken from the downstream videocc-trinket.c; the structure follows
- * dispcc-sm6125.c, which is the same SoC and the same alpha PLL flavour
- * (CLK_ALPHA_PLL_TYPE_DEFAULT, config_ctl_val 0x4001055b).
+ * Copyright (c) 2026, Yunus Emre YOLDAŞ <admin@peacockos.org>
  */
 
 #include <linux/clk-provider.h>
@@ -332,4 +326,4 @@ static struct platform_driver video_cc_sm6125_driver = {
 module_platform_driver(video_cc_sm6125_driver);
 
 MODULE_DESCRIPTION("QTI VIDEO_CC SM6125 Driver");
-MODULE_LICENSE("GPL v2");
+MODULE_LICENSE("GPL");

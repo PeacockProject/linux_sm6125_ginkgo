@@ -7,7 +7,7 @@ $schema: http://devicetree.org/meta-schemas/core.yaml#
 title: Qualcomm LCDB (LCD Bias) Regulator
 
 maintainers:
-  - Bjorn Andersson <andersson@kernel.org>
+  - Yunus Emre YOLDAŞ <admin@peacockos.org>
 
 description:
   The LCDB (LCD Bias) block integrated in Qualcomm PMICs such as PMI632 and

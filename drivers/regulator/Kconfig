@@ -1879,16 +1879,6 @@ config REGULATOR_WM8994
 	  This driver provides support for the voltage regulators on the
 	  WM8994 CODEC.
 
-config REGULATOR_QCOM_LABIBB
-	tristate "Qualcomm LAB/IBB regulator support"
-	depends on SPMI || COMPILE_TEST
-	help
-	  This driver supports Qualcomm's LAB/IBB regulators present on the
-	  Qualcomm's PMIC chip pmi8998. QCOM LAB and IBB are SPMI
-	  based PMIC implementations. LAB can be used as positive
-	  boost regulator and IBB can be used as a negative boost regulator
-	  for LCD display panel.
-
 config REGULATOR_QCOM_LCDB
 	tristate "Qualcomm LCDB LCD bias regulator support"
 	depends on SPMI || COMPILE_TEST
@@ -1898,5 +1888,15 @@ config REGULATOR_QCOM_LCDB
 	  LDO output and a negative charge-pump (NCP) output used to bias TFT
 	  LCD display panels. Say M or Y here to enable LCD panels that source
 	  their positive/negative bias from this block.
+
+config REGULATOR_QCOM_LABIBB
+	tristate "Qualcomm LAB/IBB regulator support"
+	depends on SPMI || COMPILE_TEST
+	help
+	  This driver supports Qualcomm's LAB/IBB regulators present on the
+	  Qualcomm's PMIC chip pmi8998. QCOM LAB and IBB are SPMI
+	  based PMIC implementations. LAB can be used as positive
+	  boost regulator and IBB can be used as a negative boost regulator
+	  for LCD display panel.
 
 endif

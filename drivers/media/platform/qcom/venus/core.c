@@ -1050,6 +1050,7 @@ static const struct venus_resources sm6125_res = {
 	.enc_nodename = "video-encoder",
 };
 
+
 #if (!IS_ENABLED(CONFIG_VIDEO_QCOM_IRIS))
 static const struct freq_tbl sm8250_freq_table[] = {
 	{ 0, 444000000 },
